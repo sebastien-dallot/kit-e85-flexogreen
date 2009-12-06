@@ -1,20 +1,34 @@
-La valeur du multiplicateur pour avoir un enrichissement max identique au PIC d'origine est de 6
+
 
 Notes :
 
--Calcul de valeur potentiometre et initialisation des compteurs pendant injection calculateur, mais je ne sais pas si l'acquisition à le temps de se terminer avant la fin injection calculateur, ce qui provoquerait un delai additionnel
--délai possible fixe additonnel avant temps d'injection valeur potentiometre
--multiplicateur du temps d'injection valeur potentiometre
+-Calcul de valeur potentiometre et initialisation des compteurs pendant injection calculateur
+-délai possible fixe additonnel paramétrable avant temps d'injection valeur potentiometre
+-multiplicateur paramétrable du temps d'injection valeur potentiometre
+-preinjection desactivable avant démarrage, avec nombre de preinjection parametrable et temps de chaque preinjection paamétrable
+-injection PIC pendant ou après injection calculateur paramétrable
+-les paramètres sont modifiables en EEPROM au moment de la programmation du PIC
+
+Notice des paramètres EEPROM :
+
+les valeurs sont a entrer en Hexadecimal
+
+DELAI : délai fixe d'injection pic sur 2 octet pour pouvoir aller au dessus de 256
+	attention à ne pas mettre une valeur trop grande
+	(ici 0000=0 , en realité c'est le delai minimum car on en a forcément un)
+VAR : n'est pas utilisé
+MULTI: multiplicateur valeur potentiometre sur 1 octet (00=256)
+PREINJ : activation de preinjection (00=desactivé, 01=activé)
+NBPREI : nombre de preinjection (00=256)
+TMPREI : temps de préinjection (00=256)
+POSTCAL : 01=injection après calculateur 00=injection pendant le calculateur
 
 
-ethV2A :
+valeurs par defaut :
 
--Injection PIC après l'injection calculateur
-
-
-ethV2B :
-
--Injection PIC en parallele à injection calculateur dès la detection d'injection calculateur pour éviter le trou entre l'injection calcultateur et l'injection PIC
-
-
-
+DELAI : 0000
+MULTI : 06
+PREINJ : 01
+NBPREI : 14
+TMPREI : 00
+POSTCAL: 01
