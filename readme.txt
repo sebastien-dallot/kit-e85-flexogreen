@@ -1,34 +1,43 @@
+les paramètres modifiables de la V4
+
+FIXE : sur 2 octets c'est l'ancienne valeur DELAI, c'est la partie fixe de
+l'injection PIC
+POT : sur 1 octet, valeur potentiometre (ancienne VAR inutilisé)
+MULTI : comme V3
+PREINJ : comme V3
+NBPREI : comme V3
+TMPREI :comme V3
+POSTCAL : comme V3
+DELAI : sur 3 octets, délai de démarrage du PIC pour attendre la mise en
+pression de la pompe a essence avant la préinjection, on peut attendre de
+0 à 8s max
+FORCPOT : 01 =on oblige à faire l'acquisition de la valeur du
+potentiometre tout le temps
+           00= on lit la valeur potentiometre en EEPROM
+CARTO : définition du cablage du PIC
+          01 = automatique
+après c'est en binaire on met 1 là ou on dis que c'est cablé
+exemple pour forcer en 4 cyl
+cyl6|cyl5|cyl4|cyl3|cyl2|cyl1|auto
+  0    0   1    1     1   1    0    = 1E en hexa (a convertir avec calculete
+
+si on veu un V4 branché diféremment :
+  1    1   0    0     1   1    0    = 66 en hexa
+
+on un 2 injecteur :
+  0    0   1    0     0   1    0    = 12 en hexa
 
 
-Notes :
+pour le potentiometre
+si FORCPOT est à 01, on marche comme avant lecture du potentiometre
 
--Calcul de valeur potentiometre et initialisation des compteurs pendant injection calculateur
--délai possible fixe additonnel paramétrable avant temps d'injection valeur potentiometre
--multiplicateur paramétrable du temps d'injection valeur potentiometre
--preinjection desactivable avant démarrage, avec nombre de preinjection parametrable et temps de chaque preinjection paamétrable
--injection PIC pendant ou après injection calculateur paramétrable
--les paramètres sont modifiables en EEPROM au moment de la programmation du PIC
+si FORCPOT est à 00 , on lit la valeur POT en eeprom et :
+ si on met une tension sur le PIN4, on fait la lecture potentiometre
+ et quand on enleve la tension sur PIN4, ça enregistre en EEPROM
+ et ça n'utilise plus le potentiometre
+ le simple fait de toucher le PIN4 avec les doigts suffit a declencher,
+faudra voir ce que ça donne sur le moteur.
 
-Notice des paramètres EEPROM :
-
-les valeurs sont a entrer en Hexadecimal
-
-DELAI : délai fixe d'injection pic sur 2 octet pour pouvoir aller au dessus de 256
-	attention à ne pas mettre une valeur trop grande
-	(ici 0000=0 , en realité c'est le delai minimum car on en a forcément un)
-VAR : n'est pas utilisé
-MULTI: multiplicateur valeur potentiometre sur 1 octet (00=256)
-PREINJ : activation de preinjection (00=desactivé, 01=activé)
-NBPREI : nombre de preinjection (00=256)
-TMPREI : temps de préinjection (00=256)
-POSTCAL : 01=injection après calculateur 00=injection pendant le calculateur
-
-
-valeurs par defaut :
-
-DELAI : 0000
-MULTI : 06
-PREINJ : 01
-NBPREI : 14
-TMPREI : 00
-POSTCAL: 01
+j'ai enlevé la séquence d'attente de l'alimentation des injecteurs car ça
+sert a rien puisque dès que le boitier est alimenté, les PIN cablé le
+sont, meme si les injecteurs ne sont pas alimentés
