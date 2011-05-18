@@ -11,9 +11,9 @@
 ;                                                                     *
 ;**********************************************************************
 ;                                                                     *
-;    Filename:      ethProdV4.asm                                     *
-;    Date:          06/12/2009                                        *
-;    File Version:  V4                                                *
+;    Filename:      ethProdV5.asm                                     *
+;    Date:          18/05/2011                                        *
+;    File Version:  V5                                                *
 ;                                                                     *
 ;    Author:                                                          *
 ;    Company:                                                         *
@@ -70,40 +70,53 @@
 #DEFINE	postcalc	flag,1
 #DEFINE	enwritepot	flag,2
 #DEFINE	forceacq	flag,3
+#DEFINE propcal		flag,4
+
+;définition des variables communes (même adresse de stockage mais pas utilisées en même temps)
+#DEFINE tmpcal			nbpreinj	; mesure du temps injection calc
+#DEFINE cptqttmpcalL	delaiL		; décompte du diviseur temps d'injection calc	
+#DEFINE	cptqttmpcalH	delaiH
+#DEFINE	factpot			qttmpcalL	; nombre de fois que valpot sera compté (mode non proportionnel)
+#DEFINE cpttmpreinjL	cptfixeL	; décompte du temps de chaque préinjection
+#DEFINE cpttmpreinjH	cptfixeH
+#DEFINE	cptfactpot		delaiM		; décompte de la valeur factpot
 
 ;définition des adresse de parametre EEPROM
 #DEFINE	ADDRfixeL		h'1F'
 #DEFINE	ADDRfixeH		h'1E'
 #DEFINE	ADDRvalpot		h'27'
-#DEFINE	ADDRfactpot		h'2F'
+#DEFINE	ADDRqttmpcalL	h'2F'
+#DEFINE	ADDRqttmpcalH	h'2E'
 #DEFINE	ADDRpreinj		h'37'
 #DEFINE	ADDRnbpreinj	h'3F'
-#DEFINE	ADDRtmpreinj	h'47'
+#DEFINE	ADDRtmpreinjL	h'47'
+#DEFINE	ADDRtmpreinjH	h'46'
 #DEFINE	ADDRpostcalc	h'4F'
 #DEFINE	ADDRdelaiL		h'57'
 #DEFINE	ADDRdelaiM		h'56'
 #DEFINE	ADDRdelaiH		h'55'
 #DEFINE	ADDRforceacq	h'5F'
 #DEFINE	ADDRcarto		h'67'
+#DEFINE	ADDRpropcal		h'6F'
 
 ;***** VARIABLE DEFINITIONS (examples)
 
 ; example of using Shared Uninitialized Data Section
 INT_VAR		UDATA_SHR
 valpot		RES		1		; valeur sauvée du potentiometre de réglage
-factpot		RES		1		; nombre de fois que valpot sera compté
+qttmpcalL	RES		1		; diviseur du temps injection calculateur 
+qttmpcalH	RES		1
 fixeL		RES		1		; délai fixe avant décompte temps d'injection (1er octet)
 fixeH		RES		1		; délai fixe avant décompte temps d'injection (2eme octet)
 carto		RES		1		; cartographie des PIN cablés
 flag		RES		1		; variable contenant les flag de preinjection avant démarrage
 nbpreinj	RES		1		; nombre de préinjection avant démarrage
-tmpreinj	RES		1		; durée d'une préinjection
-cpttmpreinj	RES		1		; décompte de la valeur tmpreinjc
-delaiL		RES		1
+tmpreinjL	RES		1		; durée d'une préinjection
+tmpreinjH	RES		1		; décompte de la valeur tmpreinjc
+delaiL		RES		1		; pourla preinjection, délai de démarrage pour attendre la mise ne pression du carburant
 delaiM		RES		1
 delaiH		RES		1
 cptvalpot	RES		1		; décompte de la valeur valpot
-cptfactpot	RES		1		; décompte de la valeur factpot
 cptfixeL	RES		1		; décompte de la valeur fixeL
 cptfixeH	RES		1		; décompte de la valeur fixeH
 ;variables temporaires
@@ -137,6 +150,65 @@ MAIN_PROG       CODE
 
 start
 
+		movlw	h'70'
+		call readeeprom
+		xorlw	h'46'
+		call	verif
+
+		movlw	h'71'
+		call readeeprom
+		xorlw	h'4C'
+		call	verif
+
+		movlw	h'72'
+		call readeeprom
+		xorlw	h'45'
+		call	verif
+
+		movlw	h'73'
+		call readeeprom
+		xorlw	h'58'
+		call	verif
+
+		movlw	h'74'
+		call readeeprom
+		xorlw	h'4F'
+		call	verif
+
+		movlw	h'7B'
+		call readeeprom
+		xorlw	h'47'
+		call	verif
+
+		movlw	h'7C'
+		call readeeprom
+		xorlw	h'52'
+		call	verif
+
+		movlw	h'7D'
+		call readeeprom
+		xorlw	h'45'
+		call	verif
+
+		movlw	h'7E'
+		call readeeprom
+		xorlw	h'45'
+		call	verif
+
+		movlw	h'7F'
+		call readeeprom
+		xorlw	h'4E'
+		call	verif
+		goto	debut
+
+verif
+		movwf	temp
+		incf	temp
+		decfsz	temp	
+		goto arret
+		return
+
+debut
 	;configuration du PIC
 		;configuration des ports		
 		;port A
@@ -173,7 +245,7 @@ start
 		clrf	flag		; mise à zero des flag
 		
 	;lecture en EEPROM
-		; délai fixe d'injection supplémentaire (en cycle proc), max 255 (0=256) (1=aucun)
+		; délai fixe d'injection supplémentaire (en cycle proc)
 		movlw	ADDRfixeL	; parametrage de l'adresse EEPROM à lire
 		call	readeeprom	; appel de la fonction lire EEPROM
 		movwf	fixeL		; enregistrement du résultat
@@ -183,16 +255,21 @@ start
 		movwf	fixeH
 		incf	fixeH		
 
-		; temps d'injection supplémentaire (en cycle processeur), max 255 (0=256)
+		; temps d'injection supplémentaire (en cycle processeur), 0=256
 		; non utilisé car acquisition du potentiometre pendant le tmp inj calculateur
 		movlw	ADDRvalpot
 		call	readeeprom
 		movwf	valpot
 		
-		; multiplicateur du temps, max 255 (0=256)
-		movlw	ADDRfactpot
+		; multiplicateur du temps, max 255 (0=256) ou diviseur du temps d'injection calculateur si mode proportionnel
+		movlw	ADDRqttmpcalL
 		call	readeeprom
-		movwf	factpot		
+		movwf	qttmpcalL
+		incf	qttmpcalL
+		movlw	ADDRqttmpcalH
+		call	readeeprom
+		movwf	qttmpcalH
+		incf	qttmpcalH				
 
 		; flag de préinjection
 		movlw	ADDRpreinj
@@ -214,11 +291,23 @@ start
 		movwf	temp
 		btfsc	temp,0
 		bsf		forceacq
-
-		; durée d'une préinjection (en cylcle processeur) ; (0=256)
-		movlw	ADDRtmpreinj
+		
+		; flag proportionnel au calculateur
+		movlw	ADDRpropcal
 		call	readeeprom
-		movwf	tmpreinj
+		movwf	temp
+		btfsc	temp,0
+		bsf		propcal
+
+		; durée d'une préinjection (en cylcle processeur) ; (0=0)
+		movlw	ADDRtmpreinjL	
+		call	readeeprom	
+		movwf	tmpreinjL		
+		incf	tmpreinjL		
+		movlw	ADDRtmpreinjH
+		call	readeeprom
+		movwf	tmpreinjH
+		incf	tmpreinjH
 
 		; nombre de préinjection (0=256)
 		movlw	ADDRnbpreinj
@@ -267,18 +356,20 @@ detectcyl
 		btfsc	CALCYL6
 		bsf		carto,6
 
-; delai d'attente de mise en pression pompe à essence
 delai
-		decfsz	delaiL
-		goto delai
-		decfsz	delaiM
-		goto delai
-		decfsz	delaiH
-		goto delai
-	
 ;préinjection pour contourner les démarrages difficiles
 		btfss	preinject		; on test s'il est demandé une préinjection
 		goto 	scan			; si non on scan tout de suite
+
+; delai d'attente de mise en pression pompe à essence
+
+		decfsz	delaiL
+		goto $-1
+		decfsz	delaiM
+		goto $-3
+		decfsz	delaiH
+		goto $-5
+
 cyclepreinj
 		call	preinjection	; on effectue une preinjection
 		decfsz	nbpreinj		; on test s'il reste des preinjections à faire
@@ -334,7 +425,7 @@ preinjcyl6
 ;####### TRAITEMENT
 ;détection d'injection calculateur ...
 scan
-		btfss	forceacq	; on teste si on a forcé l'acquisition potentiometre
+		btfss	forceacq	; on teste si on a forcé l'acquisition potentiometre (pas de test commande d'acquisition)
 		call	testcmdacq	; sinon on vérifie si on demande l'acquisition
 		btfss	CALCYL1		; on teste si cyl1 est à l'état haut
 		call	ipiccyl1	; sinon le calculateur injecte sur cyl1, on traite cyl1
@@ -352,13 +443,13 @@ scan
 
 testcmdacq
 		
-		btfss	CMDRPOT			; on teste si on demande l'acquisition
-		goto	testwrite			; sinon on va essayer d'ecrire en eeprom
+		btfss	CMDRPOT			; on teste si on demande l'acquisition (PIN de commande acquisition POT état haut)
+		goto	testwrite		; sinon on va d'ecrire en eeprom s'il le faut (dernier tour était une lecture POT)
 		call	readpot			; si oui on effectue l'acquisition
 		return
 testwrite
-		btfsc	enwritepot
-		call	writepot		; sinon on continu le scan
+		btfsc	enwritepot		; on teste si le dernier tour était une lecture POT (qui active l'enregistrement de la val POT)
+		call	writepot		; si oui on enregistre en EEPROM la valeur POT
 		return
 		
 ;injections PIC
@@ -368,9 +459,10 @@ ipiccyl1
 		btfss	postcalc		; on test s'il on doit injecter après le calculateur
 		bsf		PICCYL1			; sinon on commence l'injection sur cyl1 pendant calculateur
 		call	initvalcpt		; on initialise les variables de décompte
+		call	inctmpcalc		; on compte 1e temps d'injection calculateur
 		btfss	CALCYL1 		; on test si cyl1 est remonté à l'état haut (fin d'injection calculateur)
-		goto	$-1 			; sinon on reteste
-		bsf		PICCYL1			; on commence l'injection sur cyl1 après calculateur
+		goto	$-2 			; sinon on reteste en comptant
+		bsf		PICCYL1			; on commence l'injection sur cyl1 après calculateur (inactif si injection sur cyl1 pendant calculteur)
 		call	tmpinjection 	; on attend le temps d'injection supplémentaire
 		bcf		PICCYL1			; on arrete l'injection sur cyl1
 		return					; on continue le scan cylindre
@@ -381,8 +473,9 @@ ipiccyl2
 		btfss	postcalc
 		bsf		PICCYL2
 		call	initvalcpt
+		call	inctmpcalc
 		btfss	CALCYL2 
-		goto	$-1	
+		goto	$-2
 		bsf		PICCYL2		
 		call	tmpinjection 
 		bcf		PICCYL2		
@@ -394,8 +487,9 @@ ipiccyl3
 		btfss	postcalc
 		bsf		PICCYL3
 		call	initvalcpt
+		call	inctmpcalc
 		btfss	CALCYL3 
-		goto	$-1	
+		goto	$-2
 		bsf		PICCYL3		
 		call	tmpinjection 
 		bcf		PICCYL3		
@@ -407,8 +501,9 @@ ipiccyl4
 		btfss	postcalc
 		bsf		PICCYL4
 		call	initvalcpt
+		call	inctmpcalc
 		btfss	CALCYL4
-		goto	$-1
+		goto	$-2
 		bsf		PICCYL4	
 		call	tmpinjection 
 		bcf		PICCYL4		
@@ -420,8 +515,9 @@ ipiccyl5
 		btfss	postcalc
 		bsf		PICCYL5
 		call	initvalcpt
+		call	inctmpcalc
 		btfss	CALCYL5
-		goto	$-1
+		goto	$-2
 		bsf		PICCYL5	
 		call	tmpinjection 
 		bcf		PICCYL5		
@@ -433,8 +529,9 @@ ipiccyl6
 		btfss	postcalc
 		bsf		PICCYL6
 		call	initvalcpt
+		call	inctmpcalc
 		btfss	CALCYL6
-		goto	$-1
+		goto	$-2
 		bsf		PICCYL6	
 		call	tmpinjection 
 		bcf		PICCYL6		
@@ -445,11 +542,33 @@ initvalcpt
 		call 	readpot		; si oui on lit la valeur potentiometre
 		movfw	factpot		; initialise le décompte du multiplicateur
 		movwf	cptfactpot
-		movfw	fixeL		; initialise le décompte du delai ( 1er octet)
+		movfw	fixeL		; initialise le décompte du temps fixe ( 1er octet)
 		movwf	cptfixeL
-		movfw	fixeH		; initialise le décompte du delai ( 2eme octet)
+		movfw	fixeH		; initialise le décompte du temps fixe ( 2eme octet)
 		movwf	cptfixeH
+		movfw	qttmpcalL	; réinitialisation du décompte  du diviseur de temps injection calculateur
+		movwf	cptqttmpcalL	
+		movfw	qttmpcalH
+		movwf	cptqttmpcalH
+		clrf	tmpcal		; remise à zéro temps calculateur
 		return
+
+inctmpcalc
+		decfsz	cptqttmpcalL ; décompte du diviseur
+		return
+		decfsz	cptqttmpcalH
+		return
+		;reinitialisation du décompte du diviseur
+		movfw	qttmpcalL
+		movwf	cptqttmpcalL
+		movfw	qttmpcalH
+		movwf	cptqttmpcalH
+
+		incfsz	tmpcal	; incrémente une unité de temps d'injection calculateur
+		return	
+		decf	tmpcal ; antiavance si arrivé au max (pour ne pas repartir à zéro)
+		return
+		
 
 ;####### FONCTIONS
 ;fonction d'attente pour temps d'injection supplémentaire
@@ -458,22 +577,33 @@ injfixe	; délai fixe d'injection avant injection temps potentiometre
 		decfsz	cptfixeL
 		goto 	injfixe
 		decfsz	cptfixeH
-		goto	injfixe
+		goto	injfixe 	
 initcptvalpot	; initialise le décompte du potentiometre
 		movfw	valpot
 		movwf	cptvalpot
 		decfsz	cptvalpot 		; on décompte le nb de cycles pour la durée d'injection jusqu'a 0
 		goto	$-1
+		btfss	propcal
+		goto	initfactpot
+		decfsz	tmpcal
+		goto	initcptvalpot
+		return
+initfactpot
 		decfsz	cptfactpot 		; on décompte le multiplicateur jusqu'a 0
 		goto	initcptvalpot
 		return
 
+
 ;fonction d'attente pour le temps d'une préinjection
 tmppreinjection
-		movfw	tmpreinj		; initialisation du compteur de durée d'une préinjection
-		movwf	cpttmpreinj
-		decfsz	cpttmpreinj 	; on décompte la durée de préinjection jusqu'a 0
+		movfw	tmpreinjL		; initialisation du compteur de durée d'une préinjection
+		movwf	cpttmpreinjL
+		movfw	tmpreinjH		
+		movwf	cpttmpreinjH
+		decfsz	cpttmpreinjL 	; on décompte la durée de préinjection jusqu'a 0
 		goto	$-1
+		decfsz	cpttmpreinjH 	; on décompte la durée de préinjection jusqu'a 0
+		goto	$-3
 		return					
 
 ;fonction d'acquisition valeur potentiometre
@@ -533,23 +663,26 @@ writepot
 		banksel 0
 		return
 
+arret
+		sleep
+
 ; initialize eeprom locations
 
 EE      CODE    0x2100
         DE  "EthProd "
-		DE	"V4      "
+		DE	"V5      "
 		DE	"        "
 		DE  "FIXE  ", 0x00, 0x00 
 		DE	"POT    ", 0x78
-		DE	"MULTI  ", 0x06
+		DE	"MULTI ", 0x02, 0x06
 		DE	"PREINJ ", 0x01
-		DE	"NBPREI ", 0x14
-		DE	"TMPREI ", 0x00
-		DE	"POSTCAL", 0x01
-		DE	"DELAI", 0x3F, 0xFF, 0xFF 	;FFFFFF = 8 secondes
+		DE	"NBPREI ", 0x02
+		DE	"TMPREI", 0x80, 0x00
+		DE	"POSTCAL", 0x00
+		DE	"DELAI", 0x02, 0xFF, 0xFF 	;FFFFFF = 8 secondes
 		DE	"FORCPOT", 0x01				
 		DE	"CARTO  ", 0x1E
-		DE	"        "
+		DE	"PROPCAL", 0x01
 		DE	"FLEXO---"
 		DE	"---GREEN"
 
