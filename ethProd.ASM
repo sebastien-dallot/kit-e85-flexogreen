@@ -11,12 +11,12 @@
 ;                                                                     *
 ;**********************************************************************
 ;                                                                     *
-;    Filename:      ethProdV5.asm                                     *
-;    Date:          18/05/2011                                        *
-;    File Version:  V5                                                *
+;    Filename:      ethProdV6.asm                                     *
+;    Date:          05/04/2012                                        *
+;    File Version:  V6                                                *
 ;                                                                     *
-;    Author:                                                          *
-;    Company:                                                         *
+;    Author:        Sébastien DALLOT                                  *
+;    Company:       FlexoGreen                                        *
 ;                                                                     *
 ;                                                                     *
 ;**********************************************************************
@@ -28,8 +28,8 @@
 ;**********************************************************************
 ;                                                                     *
 ;    Notes:                                                           *
-;         TODO : lecture des paramètres en EEPROM                     *
-;                                                                     *
+;         TODO : Gérer une injection plus longue à froid, activé par  *
+;                un temps d'attente au démarrage                      *
 ;                                                                     *
 ;                                                                     *
 ;**********************************************************************
@@ -63,14 +63,18 @@
 #DEFINE	PICCYL6		PORTB,7	;PIN13
 
 ; commande de lecture potentiomètre
-#DEFINE	CMDRPOT		PORTA,5 ;PIN4	
+#DEFINE	CMDRPOT		PORTA,5 ;PIN4
+
+; témoin démarrage à froid
+#DEFINE TDFROID		PORTB,6 ;PIN12
 
 ;définition des flags
-#DEFINE	preinject	flag,0
-#DEFINE	postcalc	flag,1
-#DEFINE	enwritepot	flag,2
-#DEFINE	forceacq	flag,3
-#DEFINE propcal		flag,4
+#DEFINE	preinject	flag,0	; active/desactive les preinjections
+#DEFINE	postcalc	flag,1	; injection après/pendant le calculateur
+#DEFINE	enwritepot	flag,2 	; active l'enregistrement en eeprom de la valpot
+#DEFINE	forceacq	flag,3  ; active/desactive l'acquisition potentiometre à chaque fois
+#DEFINE propcal		flag,4	; temps d'injection statique/proportionnel au temps d'injection calculateur
+#DEFINE injfroid	flag,5	; ative/desactive le temps d'injection supplémentaire pour le démarrage à froid
 
 ;définition des variables communes (même adresse de stockage mais pas utilisées en même temps)
 #DEFINE tmpcal			nbpreinj	; mesure du temps injection calc
@@ -80,48 +84,60 @@
 #DEFINE cpttmpreinjL	cptfixeL	; décompte du temps de chaque préinjection
 #DEFINE cpttmpreinjH	cptfixeH
 #DEFINE	cptfactpot		delaiM		; décompte de la valeur factpot
+#DEFINE cpttmpinjfroidL	tmpreinjL	; décompte du temps d'injection supplémentaire pour le démarrage à froid
+#DEFINE cpttmpinjfroidH	tmpreinjH
 
 ;définition des adresse de parametre EEPROM
-#DEFINE	ADDRfixeL		h'1F'
-#DEFINE	ADDRfixeH		h'1E'
-#DEFINE	ADDRvalpot		h'27'
-#DEFINE	ADDRqttmpcalL	h'2F'
-#DEFINE	ADDRqttmpcalH	h'2E'
-#DEFINE	ADDRpreinj		h'37'
-#DEFINE	ADDRnbpreinj	h'3F'
-#DEFINE	ADDRtmpreinjL	h'47'
-#DEFINE	ADDRtmpreinjH	h'46'
-#DEFINE	ADDRpostcalc	h'4F'
-#DEFINE	ADDRdelaiL		h'57'
-#DEFINE	ADDRdelaiM		h'56'
-#DEFINE	ADDRdelaiH		h'55'
-#DEFINE	ADDRforceacq	h'5F'
-#DEFINE	ADDRcarto		h'67'
-#DEFINE	ADDRpropcal		h'6F'
 
-;***** VARIABLE DEFINITIONS (examples)
+#DEFINE	ADDRdelaiL			h'1F'
+#DEFINE	ADDRdelaiM			h'1E'
+#DEFINE	ADDRdelaiH			h'1D'
+#DEFINE	ADDRnbinjfroid		h'25'
+#DEFINE	ADDRtmpinjfroidL	h'27'
+#DEFINE	ADDRtmpinjfroidH	h'26'
+#DEFINE	ADDRnbpreinj		h'2F'
+#DEFINE	ADDRtmpreinjL		h'37'
+#DEFINE	ADDRtmpreinjH		h'36'
+#DEFINE	ADDRcarto			h'3F'
+#DEFINE	ADDRfixeL			h'47'
+#DEFINE	ADDRfixeH			h'46'
+#DEFINE	ADDRpropcal			h'4F'
+#DEFINE	ADDRqttmpcalL		h'57'
+#DEFINE	ADDRqttmpcalH		h'56'
+#DEFINE	ADDRpostcalc		h'5F'
+#DEFINE	ADDRforceacq		h'67'
+#DEFINE	ADDRvalpot			h'6F'
 
-; example of using Shared Uninitialized Data Section
-INT_VAR		UDATA_SHR
-valpot		RES		1		; valeur sauvée du potentiometre de réglage
-qttmpcalL	RES		1		; diviseur du temps injection calculateur 
-qttmpcalH	RES		1
-fixeL		RES		1		; délai fixe avant décompte temps d'injection (1er octet)
-fixeH		RES		1		; délai fixe avant décompte temps d'injection (2eme octet)
-carto		RES		1		; cartographie des PIN cablés
-flag		RES		1		; variable contenant les flag de preinjection avant démarrage
-nbpreinj	RES		1		; nombre de préinjection avant démarrage
-tmpreinjL	RES		1		; durée d'une préinjection
-tmpreinjH	RES		1		; décompte de la valeur tmpreinjc
-delaiL		RES		1		; pourla preinjection, délai de démarrage pour attendre la mise ne pression du carburant
-delaiM		RES		1
-delaiH		RES		1
-cptvalpot	RES		1		; décompte de la valeur valpot
-cptfixeL	RES		1		; décompte de la valeur fixeL
-cptfixeH	RES		1		; décompte de la valeur fixeH
+
+
+;***** VARIABLE DEFINITIONS
+
+SHR_VAR		UDATA_SHR
+valpot			RES		1		; valeur sauvée du potentiometre de réglage
+qttmpcalL		RES		1		; diviseur du temps injection calculateur 
+qttmpcalH		RES		1
+fixeL			RES		1		; délai fixe avant décompte temps d'injection (1er octet)
+fixeH			RES		1		; délai fixe avant décompte temps d'injection (2eme octet)
+carto			RES		1		; cartographie des PIN cablés
+flag			RES		1		; variable contenant les flag (variables binaires)
+nbpreinj		RES		1		; nombre de préinjection avant démarrage
+tmpreinjL		RES		1		; durée d'une préinjection
+tmpreinjH		RES		1
+delaiL			RES		1		; délai d'attente pour l'activation du démarrage à froid
+delaiM			RES		1
+delaiH			RES		1
+cptvalpot		RES		1		; décompte de la valeur valpot
+cptfixeL		RES		1		; décompte de la valeur fixeL
+cptfixeH		RES		1		; décompte de la valeur fixeH
+
 ;variables temporaires
 	UDATA_OVR
-temp		RES		1
+temp			RES		1		; variable temporaire de sauvegarde
+
+STATIC_VAR	UDATA
+nbinjfroid		RES		1		; nombre d'injection enrichies pour démarrage à froid
+tmpinjfroidL	RES		1		; durée d'injection supplémentaire pour le démarrage à froid
+tmpinjfroidH	RES		1
 
 ;**********************************************************************
 RESET_VECTOR    CODE    0x0000    ; processor reset vector
@@ -151,55 +167,71 @@ MAIN_PROG       CODE
 start
 
 		movlw	h'70'
-		call readeeprom
-		xorlw	h'46'
+		call 	readeeprom
+		call	crypt
+		xorlw	h'64'
 		call	verif
 
 		movlw	h'71'
 		call readeeprom
-		xorlw	h'4C'
+		call	crypt
+		xorlw	h'C4'
 		call	verif
 
 		movlw	h'72'
 		call readeeprom
-		xorlw	h'45'
+		call	crypt
+		xorlw	h'54'
 		call	verif
 
 		movlw	h'73'
 		call readeeprom
-		xorlw	h'58'
+		call	crypt
+		xorlw	h'85'
 		call	verif
 
 		movlw	h'74'
 		call readeeprom
-		xorlw	h'4F'
+		call	crypt
+		xorlw	h'F4'
 		call	verif
 
 		movlw	h'7B'
 		call readeeprom
-		xorlw	h'47'
+		call	crypt
+		xorlw	h'74'
 		call	verif
 
 		movlw	h'7C'
 		call readeeprom
-		xorlw	h'52'
+		call	crypt
+		xorlw	h'25'
 		call	verif
 
 		movlw	h'7D'
 		call readeeprom
-		xorlw	h'45'
+		call	crypt
+		xorlw	h'54'
 		call	verif
 
 		movlw	h'7E'
 		call readeeprom
-		xorlw	h'45'
+		call	crypt
+		xorlw	h'54'
 		call	verif
 
 		movlw	h'7F'
 		call readeeprom
-		xorlw	h'4E'
+		call	crypt
+		xorlw	h'E4'
 		call	verif
 		goto	debut
+
+crypt
+		movwf	temp
+		swapf	temp
+		movfw	temp
+		return
 
 verif
 		movwf	temp
@@ -240,6 +272,7 @@ debut
 		;configuration du timer
 		banksel OPTION_REG
 		movlw	b'10000111'
+		movwf	OPTION_REG
 
 		;initialisation des variables
 		clrf	flag		; mise à zero des flag
@@ -255,7 +288,7 @@ debut
 		movwf	fixeH
 		incf	fixeH		
 
-		; temps d'injection supplémentaire (en cycle processeur), 0=256
+		; temps d'injection pic (en cycle processeur), 0=256
 		; non utilisé car acquisition du potentiometre pendant le tmp inj calculateur
 		movlw	ADDRvalpot
 		call	readeeprom
@@ -269,14 +302,7 @@ debut
 		movlw	ADDRqttmpcalH
 		call	readeeprom
 		movwf	qttmpcalH
-		incf	qttmpcalH				
-
-		; flag de préinjection
-		movlw	ADDRpreinj
-		call	readeeprom
-		movwf	temp
-		btfsc	temp,0
-		bsf		preinject
+		incf	qttmpcalH
 	
 		; flag de début d'injection PIC après injection calculateur
 		movlw	ADDRpostcalc
@@ -309,12 +335,15 @@ debut
 		movwf	tmpreinjH
 		incf	tmpreinjH
 
-		; nombre de préinjection (0=256)
+		; nombre de préinjection (0=pas de préinjection)
 		movlw	ADDRnbpreinj
 		call	readeeprom
 		movwf	nbpreinj
+		incf	nbpreinj	; increment
+		decfsz	nbpreinj	; pour tester le décrement
+		bsf		preinject	; flag de préinjection
 
-		; délai de démarrage
+		; délai d'activation démarrage à froid
 		movlw	ADDRdelaiL
 		call	readeeprom
 		movwf	delaiL
@@ -333,6 +362,24 @@ debut
 		call 	readeeprom
 		movwf	carto
 
+		; durée d'injection supplémentaire pour démarrage à froid
+		movlw	ADDRtmpinjfroidL
+		call 	readeeprom
+		banksel tmpinjfroidL
+		movwf	tmpinjfroidL
+		incf	tmpinjfroidL
+		movlw	ADDRtmpinjfroidH
+		call 	readeeprom
+		banksel tmpinjfroidH
+		movwf	tmpinjfroidH
+		incf	tmpinjfroidH
+
+		; nombre de premières injections enrichies pour leémarrage à froid
+		movlw	ADDRnbinjfroid
+		call 	readeeprom
+		banksel nbinjfroid
+		movwf	nbinjfroid		
+
 		banksel 0 ;selectionne bank avec référence à PORTA et B pour controler l'état des PIN
 
 main
@@ -342,7 +389,7 @@ main
 ; on detecte quel PIN du pic sont reliés (automatique carte 4cyl 6cyl 8cyl 1ère génération)
 detectcyl
 		btfss	carto,0		; on teste si l'on doit autoconfigurer la cartographie
-		goto	delai		; sinon on saute l'autoconfiguration
+		goto	findetectcyl	; sinon on saute l'autoconfiguration
 		btfsc	CALCYL1		; on teste si cyl1 est à l'état bas
 		bsf		carto,1		; sinon l'injecteur sur cyl1 est sous tension, il est cablé
 		btfsc	CALCYL2
@@ -355,26 +402,56 @@ detectcyl
 		bsf		carto,5
 		btfsc	CALCYL6
 		bsf		carto,6
+findetectcyl
 
-delai
-;préinjection pour contourner les démarrages difficiles
-		btfss	preinject		; on test s'il est demandé une préinjection
-		goto 	scan			; si non on scan tout de suite
-
-; delai d'attente de mise en pression pompe à essence
+delaifroid	; délai de démarrage pour activer le démarrage à froid
+		btfss	carto,1		; on teste si cyl1 est cablé
+		goto	$+3			; sinon on saute au cyl suivant
+		btfss	CALCYL1		; on teste si cyl1 est à l'état haut
+		goto	demar		; sinon le calculateur injecte sur cyl1, on a démarré avant l'activation du démarrage à froid
+		btfss	carto,2
+		goto	$+3
+		btfss	CALCYL2
+		goto	demar
+		btfss	carto,3
+		goto	$+3
+		btfss	CALCYL3
+		goto	demar
+		btfss	carto,4
+		goto	$+3
+		btfss	CALCYL4
+		goto	demar
+		btfss	carto,5
+		goto	$+3
+		btfss	CALCYL5
+		goto	demar
+		btfss	carto,6
+		goto	$+3
+		btfss	CALCYL6
+		goto	demar
 
 		decfsz	delaiL
-		goto $-1
+		goto 	delaifroid
 		decfsz	delaiM
-		goto $-3
+		goto 	delaifroid
 		decfsz	delaiH
-		goto $-5
+		goto 	delaifroid
+
+		banksel nbinjfroid
+		incf	nbinjfroid	; test si le nombre d'injections enrichies est a zero	
+		decfsz	nbinjfroid	; alors on sautera l'activation des injections enrichies
+		call	setdfroid	; délai passé et nombre injection enrichies non nul > activation des injections enrichies
+		banksel 0
+
+;préinjection pour contourner les démarrages trop difficiles
+		btfss	preinject		; on test s'il est demandé une préinjection
+		goto 	demar			; si non on scan tout de suite
 
 cyclepreinj
 		call	preinjection	; on effectue une preinjection
 		decfsz	nbpreinj		; on test s'il reste des preinjections à faire
 		goto 	cyclepreinj		; s'il en reste on reprend le cycle de preinjection
-		goto	scan			; sinon on commence le scan
+		goto	demar			; sinon on commence le scan
 
 preinjection
 		btfsc	carto,1		; si le cyl1 est cablé
@@ -423,6 +500,9 @@ preinjcyl6
 		return
 
 ;####### TRAITEMENT
+demar
+		call	initvalcpt
+
 ;détection d'injection calculateur ...
 scan
 		btfss	forceacq	; on teste si on a forcé l'acquisition potentiometre (pas de test commande d'acquisition)
@@ -538,19 +618,27 @@ ipiccyl6
 		return
 
 initvalcpt
-		btfsc	forceacq	; on vérifie si on a forcé l'acquisition
-		call 	readpot		; si oui on lit la valeur potentiometre
-		movfw	factpot		; initialise le décompte du multiplicateur
+		btfss	injfroid
+		goto	$+9
+		banksel tmpinjfroidL	; banksel=2 instructions
+		movfw	tmpinjfroidL 	; initialise le décompte du temps d'injection supplémentaire à froid
+		movwf	cpttmpinjfroidL
+		movfw	tmpinjfroidH
+		movwf	cpttmpinjfroidH
+		banksel 0
+		btfsc	forceacq		; on vérifie si on a forcé l'acquisition
+		call 	readpot			; si oui on lit la valeur potentiometre
+		movfw	factpot			; initialise le décompte du multiplicateur
 		movwf	cptfactpot
-		movfw	fixeL		; initialise le décompte du temps fixe ( 1er octet)
+		movfw	fixeL			; initialise le décompte du temps fixe ( 1er octet)
 		movwf	cptfixeL
-		movfw	fixeH		; initialise le décompte du temps fixe ( 2eme octet)
+		movfw	fixeH			; initialise le décompte du temps fixe ( 2eme octet)
 		movwf	cptfixeH
-		movfw	qttmpcalL	; réinitialisation du décompte  du diviseur de temps injection calculateur
+		movfw	qttmpcalL		; réinitialisation du décompte du diviseur de temps injection calculateur
 		movwf	cptqttmpcalL	
 		movfw	qttmpcalH
 		movwf	cptqttmpcalH
-		clrf	tmpcal		; remise à zéro temps calculateur
+		clrf	tmpcal			; remise à zéro temps calculateur
 		return
 
 inctmpcalc
@@ -573,11 +661,23 @@ inctmpcalc
 ;####### FONCTIONS
 ;fonction d'attente pour temps d'injection supplémentaire
 tmpinjection
+injriche ; délai fixe d'injection supplémentaire pour le démarrage à froid
+		btfss	injfroid		; on test si on doit faire l'injection enrichie pour le démarrage à froid
+		goto	injfixe 		; sinon on va direct à l'injection fixe
+		decfsz	cpttmpinjfroidL ; décompte du temps d'injection supplémentaire
+		goto	$-1
+		decfsz	cpttmpinjfroidH
+		goto	$-3
+		banksel nbinjfroid
+		decfsz	nbinjfroid		; décompte du nombre d'injections enrichies restantes
+		goto	$+2				; s'il en reste on continue sur l'injection fixe
+		call 	stopdfroid		; s'il n'en reste plus, on désactive les injections enrichies
+		banksel	0
 injfixe	; délai fixe d'injection avant injection temps potentiometre
 		decfsz	cptfixeL
-		goto 	injfixe
+		goto 	$-1
 		decfsz	cptfixeH
-		goto	injfixe 	
+		goto	$-3 	
 initcptvalpot	; initialise le décompte du potentiometre
 		movfw	valpot
 		movwf	cptvalpot
@@ -616,6 +716,20 @@ readpot
 		incf	ADRESH		;on ajoute 1 sinon 0=256 !
 		movfw	ADRESH		;récupère le résultat d'acquisition dans le travail	
 		movwf	valpot		; et sauvegarde dans valpot
+		return
+
+;fonction d'acivation démarrage à froid
+setdfroid
+		bsf injfroid
+		banksel 0
+		bsf TDFROID
+		return
+
+;fonction de désactivation démarrage à froid
+stopdfroid
+		bcf injfroid
+		banksel 0
+		bcf TDFROID
 		return
 
 ;fonction lecture EEPROM
@@ -670,19 +784,19 @@ arret
 
 EE      CODE    0x2100
         DE  "EthProd "
-		DE	"V5      "
+		DE	"V6      "
 		DE	"        "
-		DE  "FIXE  ", 0x00, 0x00 
-		DE	"POT    ", 0x78
-		DE	"MULTI ", 0x02, 0x06
-		DE	"PREINJ ", 0x01
+		DE	"DFROI", 0x10, 0xFF, 0xFF
+		DE	"IRICH" 0xFF, 0x10, 0x00
 		DE	"NBPREI ", 0x02
 		DE	"TMPREI", 0x80, 0x00
-		DE	"POSTCAL", 0x00
-		DE	"DELAI", 0x02, 0xFF, 0xFF 	;FFFFFF = 8 secondes
-		DE	"FORCPOT", 0x01				
 		DE	"CARTO  ", 0x1E
+		DE  "FIXE  ", 0x00, 0x00 
 		DE	"PROPCAL", 0x01
+		DE	"MULTI ", 0x01, 0x06
+		DE	"POSTCAL", 0x00
+		DE	"FORCPOT", 0x01				
+		DE	"POT    ", 0x00
 		DE	"FLEXO---"
 		DE	"---GREEN"
 
