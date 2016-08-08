@@ -1,30 +1,85 @@
+changelog V6-V7
 
+refonte totale de la méthode :
+-Tout les cylindres sont gérés en parallèle par utilisation des Timer1 (mesure iCal) et Timer2 (décompte iPic)
+-injection PIC toujours proportionnelle à l'injection calculateur (jeu sur les prédiviseurs de Timer1)
+	voir valeur possible en eeprom
+-les délai de démarrage à froid, préinjections, injections riches à froid sont gérées par le Timer0
 
-changelog V5->v6
-
-un délai d'attente pour activer le démarrage à froid.
+#Démarrage à froid
+un délai d'attente pour activer le démarrage à froid en seconde.
 le démarrage à froid à pour action :
-  -préinjection avant démarrage
-  -X premières injections enrichies 
+  -préinjections avant démarrage d'une durée de X 10ème de seconde
+  -injections enrichies pendant X secondes
+durant le délai, la LED sur PIN10 si Cylindre 5 non utilisé est allumée
+la LED est éteinte durant les preinjections et clignote une fois pendant 0,1s pour prévenir de la fin des preinjections
+Si on démarre pendant le délai, le démarrage à froid est désactivé et on passe en mode normal directement
+Le Cylindre 4 est branché sur un port de type Trigger de Schmitt et n'est donc pas utilisé pour la détection de démarrage
 
-si on démarrage avant le délai, le mode de démarrage à
-froid est désactivé dès le début et on commence tout de suite le cycle normal> fin du délai et PAS de préinjections (défaut de la V5 qui préinjectait toujours meme si desactivé)
+#Commande manuelle de potentiomètre
+Utilisation d'une commande manuelle de lecture de potentiomètre (détection automatique en mode commandé)
+	en acquisition commandée, il faut démarrer le kit avec l'interrupteur sur acquisition
+	sinon elle sera bloquée définitivement jusqu'au prochain démarrage.
+	sans l'interrupteur, le PIC fonctionne en mode acquisition bloquée
+	le passage en arrêt sauvegarde la valeur en EEPROM et passe en acquisition bloquée
+	le passage en marche repasse en acquisition forcée ...
+ 
+ Construction :
+	Pour l'interrupteur de commande de lecture du potentiomètre, il faut :
+		Position ON , PIN4 relié à PIN14 ( au +5V)
+		Position OFF, PIN4 relié à PIN5 ( à la masse)
+ Procédure :
+	- Clipser l'interrupteur sur le pic
+	- placer l'interrupteur sur ON
+	- mettre le contact, démarrer le moteur et faire les réglages
+	- réglage trouvé : passage sur OFF (ceci mémorise le potentiomètre en EEPROM)
+	- mauvais réglage ? : passage sur ON et régler à nouveau puis passage sur OFF
+	- réglage terminé ? : couper le contact
+	- enlever l'interrupteur
 
-amélioration :
+#Cartographie (cablage et nombre de cylindre)
+concernant la cartographie pour que la détection automatique fonctionne sans problème
+Il faut absolument que les PIN non utilisés soit reliés à la masse, sinon la détection sera aléatoire et les
+performances du kit seront médiocres
 
-pour parfaire la mesure du temps d'injection calculateur,
-j'initialise mes variables de comptage après avoir terminé une
-injection (entre 2 injections)
+Paramètres EEPROM
 
-cryptage de FLEXOGREEN dans le code pour la vérification de la marque en clair en EEPROM pour ne pas avoir FLEXOGREEN en clair dans le code
+-%IPIC: injection supplémentaire maximum
+	00=100%	01=50%	02=25%	03=12,5% (soit  1/2^0	1/2^1	1/2^2	1/2^3)
+-%IRICH : injection supplémentaire maximum en mode démarrage à froid pendant durée d'injections plus riches
+	00=100%	01=50%	02=25%	03=12,5% (soit	1/2^0	1/2^1	1/2^2	1/2^3)
+	si cette valeur est supérieur ou égale à %IPIC (c'est à dire % inférieur ou égal), les injections enrichies sont désactivées
+-DIRICH : durée des injections riches en seconde (en hexa)
+	une valeur à 00 vaut pas d'injections riches
+-DFROID : délai pour l'activation du démarrage à froid en seconde (en hexa)
+	à la fin de ce délai le démarrage à froid est activé
+	si on démarre avant ce délai, le démarrage à froid est désactivé
+	une valeur à 00 vaut délai inexistant et démarrage à froid toujours désactivé
+-DPREINJ : durée de préinjection en 0,1s (en hexa)
+	une valeur à 00 vaut pas de préinjection
+-CARTO : cartographie de la connexion (en hexa)
+	00 = détection automatique
+	01 = 1 Cyl (n°1)
+	03 = 2 Cyl (n°1 à 2)
+	07 = 3 Cyl (n°1 à 3)
+	0F = 4 Cyl (n°1 à 4)
+	3F = 6 Cyl (n°1 à 6)
+	en binaire
+	00111111
+          ^^^^^^ 	
+	  ||||||_activation Cyl n°1
+ 	  |||||__activation Cyl n°2 
+	  ||||___activation Cyl n°3
+	  |||____activation Cyl n°4
+	  ||_____activation Cyl n°5
+	  |______activation Cyl n°6
+-POSTCAL : démarrage de l'injection PIC
+	00 = pendant l'injection Calculateur (recommandé, évite un trou de 1,4µs à 8µs)
+	01 = juste après fin d'injection Calculateur (si calculateur gêné par l'injection PIC)
+-ACQPOT	: mode d'acquisition potentiomètre
+	00 = acquisition bloquée
+	01 = acquisition commandée
+	02 = acquisition forcée
+-VALPOT : valeur sauvegardée (si ACQPOT=01) ou forcée (si ACQPOT=00) du potentiomètre
 
-réorganisation des valeur en EEPROM pour plus de lisibilité
-
-
-
-en EEPROM
--DELAI devient DFROID pour Délai d'activation du démarrage à froid. 10FFFF ~= à 4 secondes
--IRICH : nombre d'injection enrichies, durée du temps d'injection supplémentaire sur 2 octets
--PREINJ disparait, on désactive le cycle de préinjection si NBPREI =0
-
-
+Développé avec MPLAB X IDE 3.35
