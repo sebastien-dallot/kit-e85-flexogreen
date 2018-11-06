@@ -1,18 +1,30 @@
-changelog V6-V7
+### CHANGELOG ###
+#changelog V7->V7.1
+-Un décallage dans les commentaires pour désactiver la détection de démarrage sur le pin CALCYL4
+    désactivait le de démarrage à froid dès le départ si le Cylindre 5 était non utilisé
+-démarrage le la durée des injections riches à partir de la première injection détectée
+-allumage de la LED témoin pendant la période d'injections riches
+-amélioration de la précision de l'injection PIC de 0.050ms à 0.025ms prise en compte du TmpsIPICCylXL
+-redondance de code supprimée par les Macros SAVTCAL et GETTPIC	(aucune incidence de fonctionnement	
 
+#changelog V6->V7
 refonte totale de la méthode :
 -Tout les cylindres sont gérés en parallèle par utilisation des Timer1 (mesure iCal) et Timer2 (décompte iPic)
 -injection PIC toujours proportionnelle à l'injection calculateur (jeu sur les prédiviseurs de Timer1)
 	voir valeur possible en eeprom
--les délai de démarrage à froid, préinjections, injections riches à froid sont gérées par le Timer0
+-les délai de démarrage à froid, préinjections, injections riches à froid sont gérées par le Timer0      
+
+### DOCUMENTATION ###
 
 #Démarrage à froid
 un délai d'attente pour activer le démarrage à froid en seconde.
 le démarrage à froid à pour action :
   -préinjections avant démarrage d'une durée de X 10ème de seconde
-  -injections enrichies pendant X secondes
+  -injections enrichies pendant X secondes à partir de la première injection détectée
 durant le délai, la LED sur PIN10 si Cylindre 5 non utilisé est allumée
-la LED est éteinte durant les preinjections et clignote une fois pendant 0,1s pour prévenir de la fin des preinjections
+la LED est éteinte durant les preinjections
+la LED clignote une fois pendant 0,2s pour prévenir de la fin des preinjections
+la LED est allumée au démarrage du moteur pendant les injections enrichies et est éteinte à la fin du cycle de démarrage à froid
 Si on démarre pendant le délai, le démarrage à froid est désactivé et on passe en mode normal directement
 Le Cylindre 4 est branché sur un port de type Trigger de Schmitt et n'est donc pas utilisé pour la détection de démarrage
 
@@ -28,6 +40,7 @@ Utilisation d'une commande manuelle de lecture de potentiomètre (détection autom
 	Pour l'interrupteur de commande de lecture du potentiomètre, il faut :
 		Position ON , PIN4 relié à PIN14 ( au +5V)
 		Position OFF, PIN4 relié à PIN5 ( à la masse)
+ 
  Procédure :
 	- Clipser l'interrupteur sur le pic
 	- placer l'interrupteur sur ON
@@ -36,6 +49,12 @@ Utilisation d'une commande manuelle de lecture de potentiomètre (détection autom
 	- mauvais réglage ? : passage sur ON et régler à nouveau puis passage sur OFF
 	- réglage terminé ? : couper le contact
 	- enlever l'interrupteur
+
+ Attention :
+	Si l'interrupteur 3 pôles devient passant sur les 3 pôles pendant la manipulation,
+	la manipulation va redémarrer le PIC par court-circuit de l'alimentation du PIC.
+	Pour éviter celà il faut rajouter, le cas échéant,
+	une résistance en série 1/4W 1K entre le +5V et l'interrupteur
 
 #Cartographie (cablage et nombre de cylindre)
 concernant la cartographie pour que la détection automatique fonctionne sans problème
@@ -66,7 +85,7 @@ Paramètres EEPROM
 	3F = 6 Cyl (n°1 à 6)
 	en binaire
 	00111111
-          ^^^^^^ 	
+	  ^^^^^^ 	
 	  ||||||_activation Cyl n°1
  	  |||||__activation Cyl n°2 
 	  ||||___activation Cyl n°3
