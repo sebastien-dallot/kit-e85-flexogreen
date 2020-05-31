@@ -1,7 +1,12 @@
 ### CHANGELOG ###
-#changelog V7.1->V7.1.1
-Sur le Partner La preinjection ne s'arrête pas pour une raison inconnue
--Ajout de BANKSEL BANK0 après l'interruption Timer0 > ne fonctionne pas ce n'est pas le pb
+#changelog V7.1->V7.1.2  (V7.2 retranché en 7.1.2)
+-Un evenement annule le démarrage à froid sur le Partner, style préinjection
+>> Erratum :						      
+	Sur le Partner les injecteurs sont allimentés avec la pompe   
+	Lors du prégavage de la pompe à essence, le Kit est allimenté 
+	Lors de l'arret, le kit est hors tension		      
+	d'où la remise à zéro du kit ... un cablage est à faire pour  
+	Allimenter les injecteurs et pompe au +APC		
 
 #changelog V7->V7.1
 -Un décallage dans les commentaires pour désactiver la détection de démarrage sur le pin CALCYL4
