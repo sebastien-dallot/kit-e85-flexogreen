@@ -11,9 +11,9 @@
 ;                                                                     *
 ;**********************************************************************
 ;                                                                     *
-;    Filename:      ethProdV7.1.asm                                   *
-;    Date:          06/11/2018                                        *
-;    File Version:  V7.1                                              *
+;    Filename:      ethProdV7.1.1.asm                                   *
+;    Date:          31/05/2020                                        *
+;    File Version:  V7.1.1                                              *
 ;                                                                     *
 ;    Author:        Sébastien DALLOT                                  *
 ;    Company:       FlexoGreen                                        *
@@ -46,7 +46,13 @@
 ;   Evol 4 : redondance de code supprimée par les Macros	      *
 ;	     SAVTCAL et GETTPIC					      *
 ;**********************************************************************
+;   ChangeLog V7.1.1						      *
+;                                                                     *    
+;   Bug 5 : Sur le Partner La preinjection ne s'arrête pas	      *
+;	    Ajout de BANKSEL BANK0 après l'interruption Timer0	      *
+;********************************************************************** 
 
+    
     list      p=16F819           ; list directive to define processor
     #include <p16F819.inc>        ; processor specific variable definitions
 
@@ -829,6 +835,7 @@ demarFroid
     btfsc	enPreInj	; on test la fin de la durée de preinjection
     goto	$-1		; sinon on revient en arrière, la fin sera déclaré en interruption Timer0
     ; arrêt des préinjections sur les cylindres cablés
+    BANKSEL	BANK0		; Pour être sûr d'etre sur BANK0 après l'interruption du Timer0 ; Bug 4
     btfsc	carto,0		; si le cyl1 est cablé
     bcf		PICCYL1		; on arret le cyl1
     btfsc	carto,1

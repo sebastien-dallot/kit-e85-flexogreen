@@ -1,4 +1,8 @@
 ### CHANGELOG ###
+#changelog V7.1->V7.1.1
+Sur le Partner La preinjection ne s'arrête pas pour une raison inconnue
+-Ajout de BANKSEL BANK0 après l'interruption Timer0 > ne fonctionne pas ce n'est pas le pb
+
 #changelog V7->V7.1
 -Un décallage dans les commentaires pour désactiver la détection de démarrage sur le pin CALCYL4
     désactivait le de démarrage à froid dès le départ si le Cylindre 5 était non utilisé
