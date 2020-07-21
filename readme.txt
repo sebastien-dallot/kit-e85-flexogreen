@@ -1,12 +1,8 @@
 ### CHANGELOG ###
-#changelog V7.1->V7.1.2  (V7.2 retranché en 7.1.2)
--Un evenement annule le démarrage à froid sur le Partner, style préinjection
->> Erratum :						      
-	Sur le Partner les injecteurs sont allimentés avec la pompe   
-	Lors du prégavage de la pompe à essence, le Kit est allimenté 
-	Lors de l'arret, le kit est hors tension		      
-	d'où la remise à zéro du kit ... un cablage est à faire pour  
-	Allimenter les injecteurs et pompe au +APC		
+#changelog V7.1->V7.2
+Sur certains véhicules (Partner, C8 ...) la preinjection ne s'arrête pas lors d'une 
+préinjection sur tous les injecteurs en même temps, remplissant les cylindres de carburant
+-le traitement de la preinjection cylindre par cylindre règle le problème
 
 #changelog V7->V7.1
 -Un décallage dans les commentaires pour désactiver la détection de démarrage sur le pin CALCYL4

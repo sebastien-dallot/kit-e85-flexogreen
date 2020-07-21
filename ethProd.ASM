@@ -11,8 +11,8 @@
 ;                                                                     *
 ;**********************************************************************
 ;                                                                     *
-;    Filename:      ethProdV7.2.asm                                   *
-;    Date:          09/11/2018                                        *
+;    Filename:      ethProdV7.1.1.asm                                   *
+;    Date:          21/07/2020                                        *
 ;    File Version:  V7.2                                              *
 ;                                                                     *
 ;    Author:        Sébastien DALLOT                                  *
@@ -48,16 +48,13 @@
 ;**********************************************************************
 ;   ChangeLog V7.2						      *
 ;                                                                     *    
-;   Bug 4 : un quelque chose du genre pré-injection annule le         *
-;           démarrage à froid sur le Partner                          *
-;	>> Erratum :						      *
-;	Sur le Partner les injecteurs sont allimentés avec la pompe   *
-;	Lors du prégavage de la pompe à essence, le Kit est allimenté *
-;	Lors de l'arret, le kit est hors tension		      *
-;	d'où la remise à zéro du kit ... un cablage est à faire pour  *
-;	Allimenter les injecteurs et pompe au +APC		      *
-;**********************************************************************
+;   Bug 4 : Sur certains véhicules la preinjection ne s'arrête pas    *
+;	    lors d'une preinjection sur tous les cylindres	      *
+;	    en même temps. La préinjection cylindre par cylindre      *
+;	    règle le problème					      *
+;********************************************************************** 
 
+    
     list      p=16F819           ; list directive to define processor
     #include <p16F819.inc>        ; processor specific variable definitions
 
@@ -179,11 +176,10 @@ flag			RES		1	; variable contenant les flag (variables binaires)
 nbiPic			RES		1	; nombre d'injection PIC en cours
 nbTourTimer0		RES		1	; nombre de tour souhaité pour le Timer0 (1 tour=0,0131072s) (76 tours=0,9961472s)
 delaiModeFroid		RES		1	; délai d'attente pour l'activation du démarrage à froid en seconde
+tmpPreInjEE		RES		1	; durée d'une préinjection lue en EEPROM
 tmpPreInj		RES		1	; durée d'une préinjection
 injpic			RES		1	; conf prescaler du Timer1 pour % injection PIC 
 injriche		RES		1	; conf prescaler du Timer1 pour % injection PIC enrichie
-flagDelaiDejaStop	RES		1	; carto des cylindres ayant déjà été stoppé, pour le délai de démarrage à froid
-flagDelaiDejaInj	RES		1	; carto des cylindres ayant déjà injecté, pour le délai de démarrage à froid
 tmpinjriche		RES		1	; durée d'injections enrichies à Froid
 TmpsICalCyl1		RES		2	; temps d'injection calculateur cyl1
 TmpsICalCyl2		RES		2	; temps d'injection calculateur cyl2
@@ -226,6 +222,7 @@ RESTORE_REG macro
     swapf   w_temp,w          ; restore pre-isr W register contents
     endm
 ;</editor-fold>
+
 		
 ;<editor-fold defaultstate="collapsed" desc="STOPPICCYL">
 ;macro pour stopper l'injection PIC pendant l'interruption
@@ -274,6 +271,7 @@ SUB16 MACRO DST, SRC
     ENDM
 ;</editor-fold>
 
+
 ;<editor-fold defaultstate="collapsed" desc="ARROND">
 ; arrondi d'un nombre à 16 bit
 ; partie unitaire UNIT est la partie bit fort
@@ -287,6 +285,7 @@ ARROND	MACRO	DST
     clrf    (DST)	; mise à zéro de DEC ; non utilisé pour optimiser le code car DEC n'est plus utilisé ensuite
     ENDM
 ;</editor-fold>
+
 	
 ;<editor-fold defaultstate="collapsed" desc="SAVTCAL">
 ; Sauvegarde de l'heure de démarrage d'injection par le calculateur en DST
@@ -301,6 +300,7 @@ SAVTCAL MACRO DST
     movwf   (DST)	    ; sauvegarde heure de démarrage L cylindre
     ENDM
 ;</editor-fold>
+
 
 ;<editor-fold defaultstate="collapsed" desc="GETTPIC">
 ; Calcul de la base de temps d'injection par le PIC, sauvegardé en DST
@@ -319,24 +319,6 @@ GETTPIC MACRO	DST, REF
     ENDM
 ;</editor-fold>
 
-;<editor-fold defaultstate="collapsed" desc="delaiTESTCYL">
-;commentaires à faire
-delaiTESTCYL MACRO BIT
-    ;btfss	CALCYLX		    ; on teste si cylX est à l'état haut (code rapporté pour compréhension des commentaires)
-    goto	$+2		    ; si non le calculateur injecte sur cylX, on passe à la sequence de test dejastop
-    goto	$+5		    ; si oui le calculateur n'injecte pas, on passe à la séquence de test dejainject
-    ;séquence de test si cylindre s'est déjà stoppé
-    btfsc	flagDelaiDejaStop,BIT ; on test si l'injection du cylX à déjà été stopée
-    goto	demarChaud	    ; si oui, il a dejà injecté, on passe au démarrage à chaud
-    bsf		flagDelaiDejaInj,BIT  ; si non, il injecte pour la première fois, on flag que le cylX injecte
-    goto	$+3		    ; puis on passe au prochain cylindre
-    ;séquence de test si cylindre à déjà injecté
-    btfsc	flagDelaiDejaInj,BIT  ; on test si l'injection cyl1 à déjà eu lieu
-    bsf		flagDelaiDejaStop,BIT ; si oui, il s'arrête pour la première fois, on flag que le cylX s'est stoppé
-				    ; si non, on passe au prochain cylindre
-    ENDM
-;</editor-fold>
-    
 ;</editor-fold> ok
     
 ;**********************************************************************
@@ -583,12 +565,12 @@ debut
     ; valeur du potentiomètre utilisé pour le débordement du Timer2 pour la durée d'injection PIC
     movlw	ADDRvalpot
     call	readeeprom
-    banksel	BANK1
+    BANKSEL	BANK1
     movwf	PR2
     movf	PR2,f
     btfsc	STATUS,Z
     incf	PR2,f
-    banksel	BANK0
+    BANKSEL	BANK0
     ;</editor-fold>
 	
 ;<editor-fold defaultstate="collapsed" desc="postcal">
@@ -650,8 +632,8 @@ debut
     ; durée de préinjection
     movlw	ADDRtmpPreInj	
     call	readeeprom	
-    movwf	tmpPreInj
-    movf	tmpPreInj,f	    ; test si le durée est à zéro
+    movwf	tmpPreInjEE
+    movf	tmpPreInjEE,f	    ; test si le durée est à zéro
     btfss	STATUS,Z
     bsf		enPreInj	    ; sinon activation des preinjections
     btfsc	STATUS,Z
@@ -694,7 +676,7 @@ debut
     ;configuration du PIC
     ;configuration des ports		
     ;port A   
-    banksel	TRISA		
+    BANKSEL	TRISA		
     movlw	b'11111111'	; configuration direction PORT A 1=entrée 0=sortie
     movwf	TRISA
     BANKSEL	BANK0
@@ -702,17 +684,17 @@ debut
 
     
     ;port B   
-    banksel	TRISB		;configuration direction PORT B
+    BANKSEL	TRISB		;configuration direction PORT B
     movlw	b'11000000'
     movwf	TRISB
-    banksel	BANK0
+    BANKSEL	BANK0
     clrf	PORTB		; initialise PORT B à zero
     
     ;configuration du Timer0 pour les délais divers en injections à froid
     movlw	b'10000111'	; SysClock,Prescaler to Timer0,prescaler=256 (0,0131072s avec quartz 20Mhz)
-    banksel	BANK1
+    BANKSEL	BANK1
     movwf	OPTION_REG
-    banksel	BANK0
+    BANKSEL	BANK0
 		
     ;configuration du Timer2 qui sert à arreter les injections PIC
     clrf	T2CON		;pas de pre/post diviseur et Timer arrêté
@@ -725,13 +707,13 @@ debut
     movlw	B'00000010'	;-,ADIE,-,-,SSPIE,CCP1IE,TMR2IE,TMR1IE
     movwf	PIE1		;autorise interruptions TMR2IE pour le Timer2
     clrf	PIE2		;pas d'autres interruption (EEIE)
-    banksel	BANK0
+    BANKSEL	BANK0
      		
     ;configuration du port analogique RA0 
     Banksel	BANK1
     movlw	b'00001110' ;port RA0 analogique, les autres numériques, résultat dans ADRESH
     movwf	ADCON1
-    banksel	BANK0
+    BANKSEL	BANK0
     movlw	b'10000001' ;clock Fosc/32, port RA0 selectionné, convertisseur A/D démarré
     movwf	ADCON0
     ;</editor-fold> ok
@@ -772,16 +754,14 @@ debut
     bsf	    carto,5
     
     ;initialisation à zéro variables lues avant d'être écrites (RAM aléatoire à l'allumage)	
-    clrf	flagPostICal	    ; flags injection calculateur
-    clrf	flagIPic	    ; flags injection PIC
-    clrf	flagDelaiDejaStop   ; carto des cylindres ayant déjà été stoppé, pour le délai de démarrage à froid
-    clrf	flagDelaiDejaInj    ; carto des cylindres ayant déjà été stoppé, pour le délai de démarrage à froid
-    clrf	nbiPic		    ; nombre d'injection PIC en cours à zéro
-    bcf		enwritepot	    ; autorisation ecriture EEPROM interdite
+    clrf	flagPostICal	; flags injection calculateur
+    clrf	flagIPic	; flags injection PIC
+    clrf	nbiPic		; nombre d'injection PIC en cours à zéro
+    bcf		enwritepot	; autorisation ecriture EEPROM interdite
     ;</editor-fold> ok
 
 ;<editor-fold defaultstate="collapsed" desc="prédémarrage">
-;<editor-fold defaultstate="collapsed" desc="délaiModeFroid">
+ ;<editor-fold defaultstate="collapsed" desc="délaiModeFroid">
    ; délai de démarrage pour activer le démarrage à froid
     btfss	enDelaiFroid	; test si délai de démarrage à froid demandé
     goto	demar		; sinon on démar directement
@@ -792,45 +772,38 @@ debut
     movwf	nbTourTimer0	;
     call	startTimer0	; démarrage du Timer0
     
-scanDelaiFroid			; début de scan, en cas d'injection calculateur après au moin une injection par cylindre, arrêt du Mode Froid
-  
-    btfss	    carto,0	; on teste si cyl1 est cablé
-    goto	    $+0a	; si non on saute au cyl suivant
-    btfss	    CALCYL1	; on teste si cyl1 est à l'état haut
-    delaiTESTCYL    0		; séquence de test si le cylindre à déjà injecté
-
-    btfss	    carto,1		    
-    goto	    $+0a		    
-    btfss	    CALCYL2
-    delaiTESTCYL    1
-				    
-    btfss	    carto,2		    
-    goto	    $+0a		    
-    btfss	    CALCYL3
-    delaiTESTCYL    2
+scanDelaiFroid			; début de scan, en cas d'injection calculateur, arrêt du Mode Froid 
+    btfss	carto,0		; on teste si cyl1 est cablé
+    goto	$+3		; sinon on saute au cyl suivant
+    btfss	CALCYL1		; on teste si cyl1 est à l'état haut
+    goto	demarChaud	; sinon le calculateur injecte sur cyl1, on a démarré avant l'activation du démarrage à froid
+    btfss	carto,1
+    goto	$+3
+    btfss	CALCYL2
+    goto	demarChaud
+    btfss	carto,2
+    goto	$+3
+    btfss	CALCYL3
+    goto	demarChaud
     ;Bug 2 : le port CALCYL4 est de type Schmitt Trigger input
     ; il ne peut pas servir pour détecter le démarrage
     ; la moindre variation au bout d'un moment fini par faire 1
-    ;btfss	    carto,3		    
-    ;goto	    $+0a		    
-    ;btfss	    CALCYL4
-    ;delaiTESTCYL    3
-    
-    btfss	    carto,4		    
-    goto	    $+0a		    
-    btfss	    CALCYL5
-    delaiTESTCYL    4
-    
-    btfss	    carto,5		    
-    goto	    $+0a		    
-    btfss	    CALCYL6
-    delaiTESTCYL    5
-       
+    ;btfss	carto,3
+    ;goto	$+3
+    ;btfss	CALCYL4
+    ;goto	demarChaud
+    btfss	carto,4
+    goto	$+3
+    btfss	CALCYL5
+    goto	demarChaud
+    btfss	carto,5
+    goto	$+3
+    btfss	CALCYL6
+    goto	demarChaud
     btfsc	enDelaiFroid    ; test si le delai mode Froid est terminé
     goto	scanDelaiFroid	; si pas terminé on scan encore
-    call	stopLED		; si terminé > arrêt de la LED
-    goto	demarFroid	; et procédure de démarrage à Froid
-    
+    call	stopLED		; arrêt de la LED
+    goto	demarFroid	; si terminé > procédure de démarrage à Froid    
 demarChaud
     call	stopTimer0	; arrêt du Timer0 en en cours pour le delai d'activation de démarrage Froid
     call	stopLED		; arrêt de la LED
@@ -839,46 +812,85 @@ demarChaud
 
 demarFroid
 ;<editor-fold defaultstate="collapsed" desc="preInjections">
-    ;15 débordement de Timer0 prescaler à 128 = 0,01s
-    btfss	enPreInj	; test si on fait des preinjection
+    ;15 débordement de Timer0 prescaler à 128 = 0,1s
+    btfss	enPreInj	; test si on fait des preinjections
     goto	demarIRich	; sinon on démar sur les injections enrichies
     ; configuration du Timer0 à 0,1s par tour
-    movlw	Timer0.1s		;
+    movlw	Timer0.1s	;
     movwf	nbTourTimer0	;
-    banksel	BANK1		;
+    BANKSEL	BANK1		;
     bcf		OPTION_REG,PS0	; prescaler changé de 256 à 128
-    banksel	BANK0		;
+    BANKSEL	BANK0		;
+    
+    ; démarrage des préinjections sur les cylindres cablés "cylindre par cylindre" ; Bug 4  
+    ; cyl 1
+    btfss	carto,0		; si le cyl1 est cablé
+    goto	$+9		; sinon on passe au prochain
+    bsf		enPreInj	; activation de la preinjection
+    movfw	tmpPreInjEE	; lecture de tmpPreInjEE
+    movwf	tmpPreInj	; inititalisation tmpPreInj
     call	startTimer0	; démarrage du Timer0
-    ; démarrage des préinjections sur les cylindres cablés
-    btfsc	carto,0		; si le cyl1 est cablé
     bsf		PICCYL1		; on preinjecte le cyl1
-    btfsc	carto,1
-    bsf		PICCYL2
-    btfsc	carto,2
-    bsf		PICCYL3
-    btfsc	carto,3
-    bsf		PICCYL4
-    btfsc	carto,4
-    bsf		PICCYL5
-    btfsc	carto,5
-    bsf		PICCYL6
     btfsc	enPreInj	; on test la fin de la durée de preinjection
     goto	$-1		; sinon on revient en arrière, la fin sera déclaré en interruption Timer0
-    ; arrêt des préinjections sur les cylindres cablés
-    btfsc	carto,0		; si le cyl1 est cablé
-    bcf		PICCYL1		; on arret le cyl1
-    btfsc	carto,1
-    bcf		PICCYL2
-    btfsc	carto,2
+    bcf		PICCYL1		; on arrete le cyl1
+    ; cyl 2
+    btfss	carto,1		
+    goto	$+9
+    bsf		enPreInj
+    movfw	tmpPreInjEE
+    movwf	tmpPreInj
+    call	startTimer0	
+    bsf		PICCYL2		
+    btfsc	enPreInj	
+    goto	$-1		
+    bcf		PICCYL2		 
+    ; cyl 3
+    btfss	carto,2	
+    goto	$+9	
+    bsf		enPreInj
+    movfw	tmpPreInjEE
+    movwf	tmpPreInj
+    call	startTimer0	
+    bsf		PICCYL3	
+    btfsc	enPreInj	
+    goto	$-1		
     bcf		PICCYL3
-    btfsc	carto,3
+    ; cyl 4
+    btfss	carto,3	
+    goto	$+9
+    bsf		enPreInj
+    movfw	tmpPreInjEE
+    movwf	tmpPreInj
+    call	startTimer0	
+    bsf		PICCYL4
+    btfsc	enPreInj	
+    goto	$-1		
     bcf		PICCYL4
-    btfsc	carto,4
+    ; cyl 5
+    btfss	carto,4
+    goto	$+9
+    bsf		enPreInj
+    movfw	tmpPreInjEE
+    movwf	tmpPreInj
+    call	startTimer0	
+    bsf		PICCYL5
+    btfsc	enPreInj	
+    goto	$-1		
     bcf		PICCYL5
-    btfsc	carto,5
+    ; cyl 6
+    btfss	carto,5
+    goto	$+9
+    bsf		enPreInj
+    movfw	tmpPreInjEE
+    movwf	tmpPreInj
+    call	startTimer0	
+    bsf		PICCYL6
+    btfsc	enPreInj	
+    goto	$-1		
     bcf		PICCYL6
-    goto arret
-    ;allumage de la diode pendant 0,2s pour prévenir de la fin de préinjection
+    
+    ;allumage de la diode pendant 0,1s pour prévenir de la fin de préinjection
     ; on réutilise le Timer0 en mode preinjection pour 0,1s de délai
     bsf		enPreInj	; mode preinjection
     movlw	Timer0.1s	; 0,1s
@@ -900,9 +912,9 @@ demarIRich
     ; configuration du Timer0
     movlw	Timer1s		; Mode Timer0 à 1s par tour
     movwf	nbTourTimer0	;
-    banksel	BANK1		;
+    BANKSEL	BANK1		;
     bsf		OPTION_REG,PS0	; prescaler changé de 128 à 256
-    banksel	BANK0		;
+    BANKSEL	BANK0		;
     movfw	injriche	; ecriture du prescaler des injections PIC enrichies
     movwf	T1CON		; sur le paramétrage du Timer1
     ;démarrage du timer après détection de la demande de démarrage
@@ -1154,9 +1166,9 @@ readpot
     btfsc   STATUS,Z	;si elle était nulle (Z=1)
     incf    ADRESH,w	;on ajoute 1 sinon 0 bloque le Timer, destination W
     bcf	    INTCON,PEIE	;arrêt des interruptions périphériques pour changement de banque
-    banksel BANK1
+    BANKSEL BANK1
     movwf   PR2		;sauvegarde dans PR2 pour le débordement du Timer2 utilisé pour durée d'injection PIC
-    banksel BANK0
+    BANKSEL BANK0
     bsf	    INTCON,PEIE ;réactivation des interruptions périphériques
     return
     ;</editor-fold> ok
@@ -1168,7 +1180,7 @@ writepot
 			    ; une écriture désactivera les autres écritures (voir fin)
     return		    ; sinon on arrete
     bcf	    INTCON,PEIE	    ;arrêt des interruptions périphériques pour changement de banque
-    banksel BANK1
+    BANKSEL BANK1
     MOVFW   PR2		    ; Data Memory Value to write ;le contenu de PR2 est la valeur pot
     BANKSEL BANK2
     MOVWF   EEDATA
@@ -1187,7 +1199,7 @@ writepot
     BCF	    EECON1, WREN    ; Disable writes					 
     BTFSC   EECON1, WR	    ; Wait for write to complete
     GOTO    $-1
-    banksel BANK0
+    BANKSEL BANK0
     bsf	    INTCON,PEIE	    ; réactivation des interruptions périphériques
     bcf	    enwritepot	    ; on desactive l'écriture en eeprom sera réactivé par une acquisition potentiomète readpot
     return
@@ -1211,7 +1223,7 @@ readeeprom
     ;</editor-fold> ok
     
 arret
-		sleep
+    sleep
 		
 ;<editor-fold defaultstate="collapsed" desc="EEPROM">
 ; initialize eeprom locations
@@ -1223,7 +1235,7 @@ EE      CODE    0x2100
     DE	"%IRICH ", 0x00
     DE	"DIRICH ", 0x1E
     DE	"DFROID ", 0x04
-    DE	"DPREINJ", 0x0A
+    DE	"DPREINJ", 0x05
     DE	"CARTO  ", 0x0F
     DE	"POSTCAL", 0x00
     DE	"ACQPOT ", 0x02				
