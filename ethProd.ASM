@@ -11,9 +11,9 @@
 ;                                                                     *
 ;**********************************************************************
 ;                                                                     *
-;    Filename:      ethProdV7.1.1.asm                                   *
-;    Date:          21/07/2020                                        *
-;    File Version:  V7.2                                              *
+;    Filename:      ethProdV7.3.asm                                   *
+;    Date:          15/09/2025 (Evol 5) et 04/01/2026 (Bug 5)         *
+;    File Version:  V7.3                                              *
 ;                                                                     *
 ;    Author:        Sébastien DALLOT                                  *
 ;    Company:       FlexoGreen                                        *
@@ -53,6 +53,19 @@
 ;	    en même temps. La préinjection cylindre par cylindre      *
 ;	    règle le problème					      *
 ;********************************************************************** 
+;   ChangeLog V.7.3
+;    
+;   Bug 5 : sur scanCyl 6 
+;	    "goto	ICalCyl6Stop" au lieu de "call	ICalCyl6Stop"
+;	    causant un bug majeur avec une boucle sur Cyl5 sur Cyl6 utilisé
+;
+;   Evol 5 : parametrage en EEPROM pour choisir le type de preinjection
+;       - preinjection simultanée sur tous les cylindres
+;            ex: Rover pour que tous les cylidnres aient la meme quantité
+;		vu que la pompe a essence met juste en pression une seule fois
+;       - preinjection sequentielles cylindre pas cylindre
+;            ex: PSA qui n'arrete plus la preinjection et rempli les cylindres
+;***********************************************************************
 
     
     list      p=16F819           ; list directive to define processor
@@ -105,8 +118,9 @@
 #DEFINE	enwritepot	    flag,2	    ; active l'enregistrement en eeprom de la valpot
 #DEFINE	forceacq	    flag,3	    ; active/desactive l'acquisition potentiometre à chaque fois
 #DEFINE noacq		    flag,4	    ; désactive la lecture du potentiomètre
-#DEFINE enInjRich	    flag,5	    ; ative/desactive les injections plus riches
+#DEFINE enInjRich	    flag,5	    ; ative/desactive les injections plus riches au demarrage
 #DEFINE enDelaiFroid	    flag,6	    ; activation du delai de mise en mode démarrage à froid
+#DEFINE preInjSeq	    flag,7	    ; activation de la preinjection sequentielle
 
 ;définition des flags d'injection calculateur
 #DEFINE	postICalCyl1	flagPostICal,0
@@ -163,10 +177,11 @@
 #DEFINE	ADDRtmpinjriche		h'2F'
 #DEFINE	ADDRdelaiModeFroid	h'37'
 #DEFINE	ADDRtmpPreInj		h'3F'
-#DEFINE	ADDRcarto		h'47'
-#DEFINE	ADDRpostcalc		h'4F'
-#DEFINE	ADDRacqpot		h'57'
-#DEFINE	ADDRvalpot		h'5F'
+#DEFINE ADDRpreInjSeq		h'47'
+#DEFINE	ADDRcarto		h'4F'
+#DEFINE	ADDRpostcalc		h'57'
+#DEFINE	ADDRacqpot		h'5F'
+#DEFINE	ADDRvalpot		h'67'
 ;</editor-fold> ok
 
 ;<editor-fold defaultstate="collapsed" desc="variables">
@@ -584,6 +599,17 @@ debut
     bcf		postcalc
     ;</editor-fold>
 
+;<editor-fold defaultstate="collapsed" desc="preinjseq">
+    ; flag de début d'injection PIC après injection calculateur
+    movlw	ADDRpreInjSeq
+    call	readeeprom
+    movwf	temp
+    btfsc	temp,0
+    bsf		preInjSeq
+    btfss	temp,0
+    bcf		preInjSeq
+    ;</editor-fold>
+
 ;<editor-fold defaultstate="collapsed" desc="acqpot">
     ; flag d'acquisition potentiomètre
     movlw	ADDRacqpot
@@ -821,8 +847,52 @@ demarFroid
     BANKSEL	BANK1		;
     bcf		OPTION_REG,PS0	; prescaler changé de 256 à 128
     BANKSEL	BANK0		;
+;</editor-fold> ok
     
-    ; démarrage des préinjections sur les cylindres cablés "cylindre par cylindre" ; Bug 4  
+   
+
+    
+preInjectionSim
+;<editor-fold defaultstate="collapsed" desc="preInjectionSim">
+    btfsc preInjSeq    		; on teste si la preinjection sequentielle est demandée
+    goto preInjectionSeq	; si oui on passe à la préinjection Sequentielle
+				; si non on reste sur la préinjection Simultanée
+    ;démarrage des préinjections simultannées
+    call	startTimer0	; démarrage du Timer0
+    ; démarrage des préinjections sur les cylindres cablés
+    btfsc	carto,0		; si le cyl1 est cablé 
+    bsf		PICCYL1		; on preinjecte le cyl1
+    btfsc	carto,1
+    bsf		PICCYL2
+    btfsc	carto,2
+    bsf		PICCYL3
+    btfsc	carto,3
+    bsf		PICCYL4
+    btfsc	carto,4
+    bsf		PICCYL5
+    btfsc	carto,5
+    bsf		PICCYL6
+    btfsc	enPreInj	; on test la fin de la durée de preinjection
+    goto	$-1		; sinon on revient en arrière, la fin sera déclaré en interruption Timer0
+    ; arrêt des préinjections sur les cylindres cablés
+    btfsc	carto,0		; si le cyl1 est cablé
+    bcf		PICCYL1		; on arret le cyl1
+    btfsc	carto,1
+    bcf		PICCYL2
+    btfsc	carto,2
+    bcf		PICCYL3
+    btfsc	carto,3
+    bcf		PICCYL4
+    btfsc	carto,4
+    bcf		PICCYL5
+    btfsc	carto,5
+    bcf		PICCYL6
+    goto	finPreInj	; on passe à la fin de la preinjection- alluamge de la diode
+;</editor-fold> ok
+
+preInjectionSeq
+;<editor-fold defaultstate="collapsed" desc="preInjectionSeq">    
+    ; démarrage des préinjections séquenctielles sur les cylindres cablés "cylindre par cylindre" ; Bug 4  
     ; cyl 1
     btfss	carto,0		; si le cyl1 est cablé
     goto	$+9		; sinon on passe au prochain
@@ -889,7 +959,9 @@ demarFroid
     btfsc	enPreInj	
     goto	$-1		
     bcf		PICCYL6
+;</editor-fold> ok
     
+finPreInj    
     ;allumage de la diode pendant 0,1s pour prévenir de la fin de préinjection
     ; on réutilise le Timer0 en mode preinjection pour 0,1s de délai
     bsf		enPreInj	; mode preinjection
@@ -899,7 +971,7 @@ demarFroid
     movwf	tmpPreInj	;
     call	startLED
     call	startTimer0
-    btfsc	enPreInj	; fin du timer réutilisé dedurée de preinjection
+    btfsc	enPreInj	; fin du timer réutilisé de durée de preinjection
     goto	$-1		; sinon on revient en arrière, la fin sera déclaré en interruption Timer0
     call	stopLED
     ;</editor-fold> ok
@@ -950,7 +1022,6 @@ scanDemar			; début de scan, en cas d'injection calculateur, démarrage du timer 
 demarIrichTimer  
     call	startLED	; allumage de la LED témoin
     call	startTimer0	; démarrage du Timer0  
-    ;</editor-fold>
     
     ;</editor-fold> ok
 
@@ -988,7 +1059,7 @@ scanCyl6
     btfss	CALCYL6	
     goto	ICalCyl6Start	
     btfsc	postICalCyl6	
-    goto	ICalCyl6Stop
+    call	ICalCyl6Stop
     
     goto	scan
     ;</editor-fold> ok
@@ -1078,6 +1149,7 @@ ICalCyl4Stop
     return
 
 ICalCyl5Start
+    pagesel	scanCyl6
     btfss	carto,4			
     goto	scanCyl6		
     btfsc	postICalCyl5	
@@ -1100,15 +1172,15 @@ ICalCyl5Stop
 
 ICalCyl6Start
     btfss	carto,5			
-    goto	scan	
+    goto	scanCyl1	
     btfsc	postICalCyl6	
-    goto	scan			
+    goto	scanCyl1			
     SAVTCAL	TmpsICalCyl6	
     bsf		postICalCyl6		
     btfss	postcalc		
     bsf		PICCYL6	
     ACQ_POT
-    goto	scan		
+    goto	scanCyl1		
 		
 ICalCyl6Stop				
     bsf		PICCYL6		
@@ -1229,18 +1301,18 @@ arret
 ; initialize eeprom locations
 EE      CODE    0x2100
     DE  "EthProd "
-    DE	"V7.2    "
+    DE	"V7.3    "
     DE	"        "
     DE	"%IPIC  ", 0x02
     DE	"%IRICH ", 0x00
     DE	"DIRICH ", 0x1E
-    DE	"DFROID ", 0x04
-    DE	"DPREINJ", 0x05
+    DE	"DFROID ", 0x06
+    DE	"DPREINJ", 0x02
+    DE	"PREISEQ", 0x01
     DE	"CARTO  ", 0x0F
-    DE	"POSTCAL", 0x00
-    DE	"ACQPOT ", 0x02				
-    DE	"POT    ", 0xC8
-    DE	"        "
+    DE	"POSTCAL", 0x01
+    DE	"ACQPOT ", 0x00				
+    DE	"VALPOT ", 0xC8
     DE	"        "
     DE	"FLEXO---"
     DE	"---GREEN"

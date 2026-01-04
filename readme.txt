@@ -1,16 +1,20 @@
 ### CHANGELOG ###
+#changelog V7.X->V7.3
+choix du type de préinjection en EEPROM
+
 #changelog V7.1->V7.2
-Sur certains véhicules (Partner, C8 ...) la preinjection ne s'arrête pas lors d'une 
+Sur certains véhicules (Partner, C8, 307, Picasso, 206, C5, C4 ... TU et EW)
+la preinjection ne s'arrête pas lors d'une 
 préinjection sur tous les injecteurs en même temps, remplissant les cylindres de carburant
--le traitement de la preinjection cylindre par cylindre règle le problème
+-le traitement de la preinjection cylindre par cylindre (séquentielle) règle le problème
 
 #changelog V7->V7.1
--Un décallage dans les commentaires pour désactiver la détection de démarrage sur le pin CALCYL4
+-Un décalage dans les commentaires pour désactiver la détection de démarrage sur le pin CALCYL4
     désactivait le de démarrage à froid dès le départ si le Cylindre 5 était non utilisé
 -démarrage le la durée des injections riches à partir de la première injection détectée
 -allumage de la LED témoin pendant la période d'injections riches
 -amélioration de la précision de l'injection PIC de 0.050ms à 0.025ms prise en compte du TmpsIPICCylXL
--redondance de code supprimée par les Macros SAVTCAL et GETTPIC	(aucune incidence de fonctionnement	
+-redondance de code supprimée par les Macros SAVTCAL et GETTPIC	(aucune incidence de fonctionnement)	
 
 #changelog V6->V7
 refonte totale de la méthode :
@@ -81,12 +85,18 @@ Paramètres EEPROM
 	une valeur à 00 vaut délai inexistant et démarrage à froid toujours désactivé
 -DPREINJ : durée de préinjection en 0,1s (en hexa)
 	une valeur à 00 vaut pas de préinjection
+-PREISEQ : activation des préinjection séquentielles
+	00=préinjection simultannée | 01=préinjection séquentielles
 -CARTO : cartographie de la connexion (en hexa)
 	00 = détection automatique
 	01 = 1 Cyl (n°1)
+	02 = 1 cyl (n°2)
+	04 = 1 Cyl (n°3)
+	08 = 1 Cyl (n°4) (éviter le Trigger de Schmitt)
 	03 = 2 Cyl (n°1 à 2)
 	07 = 3 Cyl (n°1 à 3)
 	0F = 4 Cyl (n°1 à 4)
+	1F = 5 Cyl (n°1 à 5)
 	3F = 6 Cyl (n°1 à 6)
 	en binaire
 	00111111
