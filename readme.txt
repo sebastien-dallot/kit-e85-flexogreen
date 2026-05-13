@@ -1,4 +1,8 @@
 ### CHANGELOG ###
+#changelog V7.3->V7.4
+-Un bug empêchait la bonne gestion du cylindre 2
+-Si l'acquisition du potentiomètre est forcée, elle est sauvée en EEPROM au démarrage
+
 #changelog V7.X->V7.3
 choix du type de préinjection en EEPROM
 
@@ -28,7 +32,7 @@ refonte totale de la méthode :
 #Démarrage à froid
 un délai d'attente pour activer le démarrage à froid en seconde.
 le démarrage à froid à pour action :
-  -préinjections avant démarrage d'une durée de X 10ème de seconde
+  -préinjections avant démarrage d'une durée de X 10ème de seconde (seulement pour les cylindres activés en EEPROM)
   -injections enrichies pendant X secondes à partir de la première injection détectée
 durant le délai, la LED sur PIN10 si Cylindre 5 non utilisé est allumée
 la LED est éteinte durant les preinjections
@@ -87,7 +91,7 @@ Paramètres EEPROM
 	une valeur à 00 vaut pas de préinjection
 -PREISEQ : activation des préinjection séquentielles
 	00=préinjection simultannée | 01=préinjection séquentielles
--CARTO : cartographie de la connexion (en hexa)
+-CARTO : cartographie de la connexion (en hexa) - Vérifié : les cylindres EEPROM correspondent au cylindres physiques
 	00 = détection automatique
 	01 = 1 Cyl (n°1)
 	02 = 1 cyl (n°2)

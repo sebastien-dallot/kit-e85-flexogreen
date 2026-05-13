@@ -11,9 +11,9 @@
 ;                                                                     *
 ;**********************************************************************
 ;                                                                     *
-;    Filename:      ethProdV7.3.asm                                   *
-;    Date:          15/09/2025 (Evol 5) et 04/01/2026 (Bug 5)         *
-;    File Version:  V7.3                                              *
+;    Filename:      ethProdV7.4.asm                                   *
+;    Date:          13/05/2026 (Evol 6 et Bug 6)                      *
+;    File Version:  V7.4                                              *
 ;                                                                     *
 ;    Author:        Sébastien DALLOT                                  *
 ;    Company:       FlexoGreen                                        *
@@ -53,19 +53,30 @@
 ;	    en même temps. La préinjection cylindre par cylindre      *
 ;	    règle le problème					      *
 ;********************************************************************** 
-;   ChangeLog V.7.3
-;    
-;   Bug 5 : sur scanCyl 6 
-;	    "goto	ICalCyl6Stop" au lieu de "call	ICalCyl6Stop"
-;	    causant un bug majeur avec une boucle sur Cyl5 sur Cyl6 utilisé
-;
-;   Evol 5 : parametrage en EEPROM pour choisir le type de preinjection
-;       - preinjection simultanée sur tous les cylindres
-;            ex: Rover pour que tous les cylidnres aient la meme quantité
-;		vu que la pompe a essence met juste en pression une seule fois
-;       - preinjection sequentielles cylindre pas cylindre
-;            ex: PSA qui n'arrete plus la preinjection et rempli les cylindres
-;***********************************************************************
+;   ChangeLog V7.3                                                    *
+;								      *
+;   Bug 5 : sur scanCyl 6					      *
+;	    "goto	ICalCyl6Stop" au lieu de "call	ICalCyl6Stop" *
+;	    causant un bug majeur avec une boucle sur Cyl5            *
+;           si Cyl6 utilisé                                           *
+;								      *
+;   Evol 5 : parametrage EEPROM pour choisir le type de preinjection  *
+;       - preinjection simultanée sur tous les cylindres              *
+;         ex: Rover pour que les cylindres aient la meme quantité vu  *
+;	      que la pompe a essence met en pression une seule fois   *
+;       - preinjection sequentielles cylindre pas cylindre            *
+;            ex: PSA qui n'arrete plus la preinjection et rempli les  *
+;                les cylindres si on les preinjecte tous d'un coup    *
+;**********************************************************************
+;   ChangeLog V7.4                                                    *
+;								      *
+;   Bug 6 : sur ICalCyl2Start il manquait le test sur postIcalCyl2    *
+;	    provoquant une mauvaise gestion du cylindre 2             *
+;								      *
+;   Evol 6 : Sauvegarde du potentiomètre en EEPROM au démarrage si    *
+;            acquisition potentiomètre forcée                         *
+;								      *
+;**********************************************************************
 
     
     list      p=16F819           ; list directive to define processor
@@ -751,7 +762,7 @@ debut
     ; et aucune interdiction ou obligation programmée en EEPROM
     btfss	noacq	    ;test interdiction en EEPROM
     btfsc	forceacq    ;test obligation en EEPROM
-    goto	$+9	    ;si une option activée on saute après le code de test de la commande  
+    goto	$+9	    ;si aucune option activée on saute après le code de test de la commande  
     movlw	nbTestCmdReadPot    ; on se prépare à tester 10 fois la position de l'interrupteur
     movwf	temp	    ; pour être certain qu'il est présent (attention aux parasite si pas d'interrupteur installé)
     btfsc	CMDRPOT	    ; si interrupteur de commande d'acquisition sur OFF
@@ -761,11 +772,18 @@ debut
     decfsz	temp,f	    ; décompte du nombre de test
     goto	$-5	    ; si pas terminé on remonte au test
     
+    ; gestion du cas potentiomètre forcé
+    ; il est utile de sauvegarder le potentiomètre en EEPROM au démarrage pour une eventuelle lecture et passage manuel en full EEPROM
+    btfss	forceacq    ; au final test obligation Potentionmetre
+    goto	$+3
+    call	readpot	    ; si oui on procède à l'acquisition du potentiomètre
+    call	writepot    ; et on l'enregistre en EEPROM
+    
     ; détection de la cartographie si automatique
     ; on detecte quel PIN du pic sont reliés (automatique carte 4cyl 6cyl 1ère génération)
     movf    carto,f		; on teste si l'on doit autoconfigurer la cartographie
     btfss   STATUS,Z		; si cartographie nulle on lance l'autoconfiguration
-    goto    $+0D		; sinon on saute l'autoconfiguration
+    goto    finAutocarto	; sinon on saute l'autoconfiguration
     btfsc   CALCYL1		; on teste si cyl1 est à l'état bas
     bsf	    carto,0		; sinon l'injecteur sur cyl1 est sous tension, il est cablé
     btfsc   CALCYL2
@@ -778,7 +796,7 @@ debut
     bsf	    carto,4
     btfsc   CALCYL6
     bsf	    carto,5
-    
+finAutocarto    
     ;initialisation à zéro variables lues avant d'être écrites (RAM aléatoire à l'allumage)	
     clrf	flagPostICal	; flags injection calculateur
     clrf	flagIPic	; flags injection PIC
@@ -1089,7 +1107,9 @@ ICalCyl1Stop
 
 ICalCyl2Start
     btfss	carto,1			
-    goto	scanCyl3		
+    goto	scanCyl3
+    btfsc	postICalCyl2	
+    goto	scanCyl3	
     SAVTCAL	TmpsICalCyl2		
     bsf		postICalCyl2		
     btfss	postcalc		
@@ -1149,7 +1169,6 @@ ICalCyl4Stop
     return
 
 ICalCyl5Start
-    pagesel	scanCyl6
     btfss	carto,4			
     goto	scanCyl6		
     btfsc	postICalCyl5	
