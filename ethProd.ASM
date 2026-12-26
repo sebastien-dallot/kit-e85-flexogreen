@@ -11,9 +11,9 @@
 ;                                                                     *
 ;**********************************************************************
 ;                                                                     *
-;    Filename:      ethV1.asm                                         *
-;    Date:          29/11/2009                                        *
-;    File Version:  V1                                                *
+;    Filename:      ethV2.asm                                         *
+;    Date:          30/11/2009                                        *
+;    File Version:  V2                                                *
 ;                                                                     *
 ;    Author:                                                          *
 ;    Company:                                                         *
@@ -62,24 +62,18 @@
 #DEFINE	INJCYL5		PORTB,6
 #DEFINE	INJCYL6		PORTB,7
 
-;drapeau injection supplémentaire
-#DEFINE flaginjsupp     flag,0
- 
-;pourcentage de temps d'injection supplémentaire max
-#DEFINE quotient        64 ;quotient = arrondi(256/(100/pourcentage))
-
 ;***** VARIABLE DEFINITIONS (examples)
 
 ; example of using Shared Uninitialized Data Section
 INT_VAR     UDATA_SHR     
 w_temp      RES     1       ; variable used for context saving 
 status_temp RES     1       ; variable used for context saving
-tmpinjsupp  RES     1       ;temps d'injection supplémentaire
-valpot      RES     1       ;valeur potentiometre de réglage
-flag        RES     1
-cmpt        RES     1
-reste       RES     1
-temp        RES     1
+valpot		RES		1 		; valeur sauvée du potentiometre de réglage
+factpot		RES		1		; nombre de fois que valpot sera compté
+delai		RES		1		; délai fixe avant décompte temps d'injection
+cptvalpot	RES		1		; décompte de la valeur valpot
+cptfactpot	RES		1		; décompte de la valeur factpot
+cptdelai	RES		1		; décompte de la valeur delai
 
 
 ;**********************************************************************
@@ -98,18 +92,7 @@ INTERRUPT
 
 ; isr code can go here or be located as a call subroutine elsewhere
 
-		btfsc   flaginjsupp             ;si 0, on est sur la mesure temps d'injection calculateur
-		goto    injsupp                 ;si 1, on est sur l'injection supplémentaire
-    	;incf   tmpinjcalc              ;on incremente le chrono
-		goto    fintimer                ;et on a fini
 
-injsupp                             ;injection supplémentaire
-		decfsz  injsupp                 ;on décrémente le chrono d"injection supplémentaire
-		goto    fintimer                ;si le chrono n'est pas terminé on continue
-		bcf     flaginjsupp     ;si le chrono est terminé on arrete l'injection supplémentaire
-fintimer
-
-		bcf             INTCON,TMR0IF
         movf    status_temp,w     ; retrieve copy of STATUS register
         movwf   STATUS            ; restore pre-isr STATUS register contents
         swapf   w_temp,f
@@ -154,7 +137,12 @@ start
 		movlw	b'10000111'
 
 		;initialisation des variables
-		clrf    tmpinjsupp
+		movlw	d'6'		; multiplicateur du temps, max 255 (0=256)
+		movwf	factpot
+		;movlw	d'150'		; temps d'injection supplémentaire (en cycle processeur), max 255 (0=256)
+		;movwf	valpot		; non utilisé car acquisition du potentiometre pendant le tmp inj calculateur
+		movlw	d'1'		; délai fixe d'injection supplémentaire (en cycle proc), max 255 (0=256) (1=aucun)
+		movwf	delai
 		
 			
 
@@ -166,31 +154,43 @@ rescan
 intcyl1
 			btfsc	CMDCYL1		; test si le calculateur injecte (etat bas)
 			goto 	intcyl2 	; sinon, on passe au prochain cylindre
+			bsf		INJCYL1 	; on commence l'injection en parallèle sur cyl1
+			call	initvalcpt	; pendant le temps d'inj calc on initialise les cpt et la valpot
 			call 	cylindre1	; puis cycle du cyl1
 			goto 	main		; retour au main
 intcyl2
 			btfsc	CMDCYL2
 			goto 	intcyl3
+			bsf		INJCYL2
+			call	initvalcpt
 			call 	cylindre2
 			goto 	main
 intcyl3
 			btfsc	CMDCYL3
 			goto 	intcyl4
+			bsf		INJCYL3
+			call	initvalcpt
 			call 	cylindre3
 			goto 	main
 intcyl4
 			btfsc	CMDCYL4
-			goto 	rescan		; 4 cyl
+			goto 	intcyl5
+			bsf		INJCYL4
+			call	initvalcpt
 			call 	cylindre4
 			goto 	main
 intcyl5
 			btfsc	CMDCYL5
 			goto 	intcyl6
+			bsf		INJCYL5
+			call	initvalcpt
 			call 	cylindre5
 			goto 	main
 intcyl6
 			btfsc	CMDCYL6
 			goto 	rescan 		; on évite la commande banksel 0
+			bsf		INJCYL6
+			call	initvalcpt
 			call 	cylindre6
 			goto 	main
 
@@ -198,65 +198,69 @@ intcyl6
 cylindre1
 		btfss	CMDCYL1 		; on test si cyl1 est remonté à l'état haut
 		goto	cylindre1 		; sinon on boucle
-		bsf		INJCYL1			; on commence l'injection sur cyl1 < activé pendant l'inj calc
+		;bcf		INJCYL1			; coupure pour repere oscillo (pour debug)
+		;bsf		INJCYL1			; on commence l'injection sur cyl1 < activé pendant l'inj calc
 		call	tmpinjection 	; on attend le temps d'injection supplémentaire
 		bcf		INJCYL1			; et on arrete l'injection sur cyl1
 		return
 cylindre2
 		btfss	CMDCYL2
 		goto	cylindre2
-		bsf		INJCYL2
+		;bsf		INJCYL2
 		call	tmpinjection
 		bcf		INJCYL2
 		return
 cylindre3
 		btfss	CMDCYL3
 		goto	cylindre3
-		bsf		INJCYL3
+		;bsf		INJCYL3
 		call	tmpinjection
 		bcf		INJCYL3
 		return
 cylindre4
 		btfss	CMDCYL4
 		goto	cylindre4
-		bsf		INJCYL4
+		;bsf		INJCYL4
 		call	tmpinjection
 		bcf		INJCYL4
 		return
 cylindre5
 		btfss	CMDCYL5
 		goto	cylindre5
-		bsf		INJCYL5
+		;bsf		INJCYL5
 		call	tmpinjection
 		bcf		INJCYL5
 		return
 cylindre6
 		btfss	CMDCYL6
 		goto	cylindre6
-		bsf		INJCYL6
+		;bsf		INJCYL6
 		call	tmpinjection
 		bcf		INJCYL6
 		return
 
 
-;temps d'injection
-tmpinjection
-		call    readpot
-		;call    calcultmpinjsupp
-		;movwf   tmpinjsupp
-		;bsf     flaginjsupp
-		;call    startchrono
-attente
-     	;attente pour temps d'injection supplémentaire
-		;btfsc   flaginjsupp
-		decfsz  valpot ;on décompte le nb de cycles pour la durée d'injection
-		goto    attente         
-		;call    stopchrono
+initvalcpt
+		call 	readpot		; lire la valeur potentiometre
+		movfw	factpot		; initialise le décompte du multiplicateur
+		movwf	cptfactpot
+		movfw	delai		; initialise le décompte du delai
+		movwf	cptdelai
 		return
 
-;calcule temps injection supplémentaire par rapport au potentiometre
-calcultmpinjsupp
-		movfw   valpot
+;attente pour temps d'injection supplémentaire
+tmpinjection
+attentedelai	; délai fixe d'injection avant injection temps potentiometre
+		decfsz	cptdelai
+		goto 	attentedelai
+initcptvalpot	; initialise le décompte du potentiometre
+		movfw	valpot
+		movwf	cptvalpot
+attente			; attente pendant l'injection temps potentiometre
+		decfsz	cptvalpot 	; on décompte le nb de cycles pour la durée d'injection jusqu'a 0
+		goto	attente
+		decfsz	cptfactpot 	; on décompte le multiplicateur jusqu'a 0
+		goto	initcptvalpot
 		return
 
 ;acquisition valeur potentiometre
@@ -266,27 +270,10 @@ readpot
 detectacq
 		btfsc	ADCON0,2	;on detecte la fin de l'acquisition
 		goto 	detectacq
+		incf	ADRESH		;on ajoute 1 sinon 0=256 !
 		movfw	ADRESH		;récupère le résultat d'acquisition dans le travail
-		movwf   valpot      ;sauvegarde le résultat	
-		incf    valpot      ; on ajoute 1 pour faire qu'un tour au lieu de 256 si valpot=0
+		movwf	valpot		;et sauvegarde dans valpot	
 		return
-
-;chrono mesure temps d'injection calculateur
-startchrono
-		banksel TMR0
-		clrf    TMR0
-		banksel INTCON
-		bsf             INTCON,TMR0IE
-		banksel 0               
-		return
- 
-stopchrono
-		banksel INTCON
-		bcf             INTCON,TMR0IE           
-		banksel 0
-		return
-
-fin
 
 ; initialize eeprom locations
 
