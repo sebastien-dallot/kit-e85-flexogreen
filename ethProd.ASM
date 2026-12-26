@@ -1,4 +1,18 @@
 ;**********************************************************************
+;                                                                     *
+; ethProd - Kit de convertion des moteurs à injection essence pour E85*
+;                                                                     *
+; Copyright (C) 2026 Sébastien Dallot                                 *
+;                                                                     *
+; This program is free software: you can redistribute it and/or modify*
+; it under the terms of the GNU General Public License as published by*
+; the Free Software Foundation, either version 3 of the License, or   *
+; (at your option) any later version.                                 *
+;                                                                     *
+; SPDX-License-Identifier: GPL-3.0-or-later                           *
+;                                                                     *
+;**********************************************************************
+;                                                                     *
 ;   This file is a basic code template for object module code         *
 ;   generation on the PIC16F819. This file contains the               *
 ;   basic code building blocks to build upon.                         *
@@ -11,9 +25,9 @@
 ;                                                                     *
 ;**********************************************************************
 ;                                                                     *
-;    Filename:      ethProdV7.4.asm                                   *
-;    Date:          13/05/2026 (Evol 6 et Bug 6)                      *
-;    File Version:  V7.4                                              *
+;    Filename:      ethProdV7.5.asm                                   *
+;    Date:          11/12/2026 (Evol 7-11 + Bugs 7-11)                *
+;    File Version:  V7.5                                              *
 ;                                                                     *
 ;    Author:        Sébastien DALLOT                                  *
 ;    Company:       FlexoGreen                                        *
@@ -77,6 +91,27 @@
 ;            acquisition potentiomètre forcée                         *
 ;								      *
 ;**********************************************************************
+;   ChangeLog V7.5                                                    *
+;								      *
+;   Evol 7 : si %IPIC = 04 les injections normales sont désactivées   *
+;            si %IRIC = 04 les injections enrichies sont désactivées  *
+;   Evol 8 : si valpot = 00 les injections sont désactivées	      *
+;   Evol 9 : à l'arret on s'assure que les injections sont arrêtées   *
+;   Evol 10: à la fin du délai injections riches on augmente +1       *
+;		le préscaler pour diminuer progressivement la durée   *
+;		d'injection jusqu'à injection normale		      *
+;		ou arret si injection normale desactivée              *
+;   Evol 11: initialisation des variables à zéro dès le départ        *
+;   Bug 7 : comparaison %IRICH / %IPIC faussee (valeur brute comparee *
+;           a une valeur au format T1CON) > enrichi parfois actif     *
+;           a tort quand %IRICH >= %IPIC                              *
+;   Bug 8 : preinjection simultanee : tmpPreInj non initialise        *
+;           (duree aleatoire)                                         *
+;   Bug 9 : interruption Timer0 possible hors banque 0 pendant        *
+;           writepot (BANKSEL BANK0 force dans les interruptions)     *
+;   Bug 10: TMR0IF non efface au demarrage du Timer0                  *
+;   Bug 11: DIRICH=0 > 255s d'enrichi (desormais desactive)           *
+;**********************************************************************
 
     
     list      p=16F819           ; list directive to define processor
@@ -130,8 +165,9 @@
 #DEFINE	forceacq	    flag,3	    ; active/desactive l'acquisition potentiometre à chaque fois
 #DEFINE noacq		    flag,4	    ; désactive la lecture du potentiomètre
 #DEFINE enInjRich	    flag,5	    ; ative/desactive les injections plus riches au demarrage
-#DEFINE enDelaiFroid	    flag,6	    ; activation du delai de mise en mode démarrage à froid
 #DEFINE preInjSeq	    flag,7	    ; activation de la preinjection sequentielle
+#DEFINE enInjPic	    flag,6	    ; ative/desactive les injections normales    
+#DEFINE enDelaiFroid	    flagPostICal,6  ; activation du delai de mise en mode démarrage à froid - utilisation d'un bit libre de flagPostICal
 
 ;définition des flags d'injection calculateur
 #DEFINE	postICalCyl1	flagPostICal,0
@@ -204,9 +240,12 @@ nbTourTimer0		RES		1	; nombre de tour souhaité pour le Timer0 (1 tour=0,0131072s
 delaiModeFroid		RES		1	; délai d'attente pour l'activation du démarrage à froid en seconde
 tmpPreInjEE		RES		1	; durée d'une préinjection lue en EEPROM
 tmpPreInj		RES		1	; durée d'une préinjection
-injpic			RES		1	; conf prescaler du Timer1 pour % injection PIC 
-injriche		RES		1	; conf prescaler du Timer1 pour % injection PIC enrichie
+injpic			RES		1	; valeur en EEPROM du prescaler du Timer1 pour % injection PIC 
+injriche		RES		1	; valeur en EEPROM du prescaler du Timer1 pour % injection PIC enrichie
+tmr1InjPic		RES		1	; conf prescaler du Timer1 pour % injection PIC 
+tmr1InjRiche		RES		1	; conf prescaler du Timer1 pour % injection PIC enrichie
 tmpinjriche		RES		1	; durée d'injections enrichies à Froid
+tmpinjricheEE		RES		1	; durée d'injections enrichies à Froid lue en EEPROM
 TmpsICalCyl1		RES		2	; temps d'injection calculateur cyl1
 TmpsICalCyl2		RES		2	; temps d'injection calculateur cyl2
 TmpsICalCyl3		RES		2	; temps d'injection calculateur cyl3
@@ -237,12 +276,12 @@ temp			RES		1	; variable temporaire de sauvegarde
 ;<editor-fold defaultstate="collapsed" desc="Gestion REG">
 SAVE_REG    macro
     movwf   w_temp            ; save off current W register contents
-    movf    STATUS,w          ; move status register into W register
+    swapf    STATUS,w         ; move status register into W register
     movwf   status_temp       ; save off contents of STATUS register
     endm
     
 RESTORE_REG macro
-    movf    status_temp,w     ; retrieve copy of STATUS register
+    swapf    status_temp,w    ; retrieve copy of STATUS register
     movwf   STATUS            ; restore pre-isr STATUS register contents
     swapf   w_temp,f
     swapf   w_temp,w          ; restore pre-isr W register contents
@@ -356,12 +395,14 @@ INT_VECTOR      CODE    0x0004    ; interrupt vector location
 INTERRUPT
 
 ;<editor-fold defaultstate="collapsed" desc="interruption">
+; ##commentaire gardé pour l'historique du BUG 1 mais n'est plus d'actualité
 ; pour être optimisé et plus précis durant l'injection PIC
 ; l'interruption est faite de manière à ne pas être 
 ; obligé à chaque débordement du Timer2 de sauvegarder WREG et STATUS en cas d'interruption Timer2
 ; pour celà l'interruption périphérique est désactivée dans le code en cas de
 ; changement de banque mémoire autre que banque 0 dans le code interruptible
 ; et on utilise seulement des registres ou variables accessibles sur la banque 0 
+; ##      
 ;<editor-fold defaultstate="collapsed" desc="détection type d'interruption">
     btfss	    INTCON,TMR0IE	; test si autorisation du Timer0
     goto	    intrTimer2		; sinon c'est une interruption du Timer2 à coup sûr
@@ -373,6 +414,7 @@ INTERRUPT
 ;<editor-fold defaultstate="collapsed" desc="Interruption Timer2 : injection PIC">
 intrTimer2
     SAVE_REG			; contournement bug 1 voir plus bas
+    BANKSEL BANK0		; il faut être certain d'être en BANK0 en cas d'interruption pendant un BANK1 sur readpot / writepot
 StopCyl1
     btfsc   IPicCyl1		; on test si on est dans l'injection PIC cyl1 après injection calculateur (IPic stoppable)
     decfsz  TmpsIPicCyl1H,f	; si oui on décremente le temps d'injection calculateur cyl1
@@ -422,6 +464,7 @@ finIntrTimer2
 ;<editor-fold defaultstate="collapsed" desc="Interruption Timer0 : Durées démarrage à froid">
 intrTimer0
     SAVE_REG
+    BANKSEL BANK0		; il faut être certain d'être en BANK0
 ;<editor-fold defaultstate="collapsed" desc="Delai Demarrage Froid">
 intrDelaiFroid
     btfss   enDelaiFroid	; test si Timer0 pour le délai d'activation du mode démarrage à froid
@@ -459,21 +502,45 @@ finIntrDureePreInj
 ;<editor-fold defaultstate="collapsed" desc="Durée de l'injection enrichie">
 intrDureeInjRich   
     btfss   enInjRich		; test si Timer0 pour la durée de preinjection
-    goto    finIntrDureeInjRich	; sinon passage au suivant
+    goto    finDureeInjRich	; sinon fin du Timer0 et passage en injection normale
     decfsz  nbTourTimer0,f	; décompte des tours de Timer0
     goto    finIntrTimer0	; si pas arrivé à zéro, fin d'interruption
     movlw   Timer1s		; Timer0 sur 1s
     movwf   nbTourTimer0	;
     decfsz  tmpinjriche,f	; décompte des 1s
     goto    finIntrTimer0	; si pas arrivé à zéro, fin d'interruption  
-    ; fin de la durée
-    movfw   injpic		; ecriture du prescaler des injections PIC normales
+    ; fin de la durée, passage au préscaler supérieur pour une durée inférieur d'injection
+    movfw   tmpinjricheEE	; remise du compteur à la valeur lue en EEPROM
+    movwf   tmpinjriche
+    ; incrément de la configuration du prescaler Timer1
+    movlw   b'10000'		; incrément de tmr1InjRiche pour le tester contre tmr1InjPic
+    addwf   tmr1InjRiche,f	; (la valeur est stockée à partir du 5ieme bit)
+    btfsc   tmr1InjRiche,6	; test de débordement tmr1InjRiche sur 7ieme bit
+    goto    finDureeInjRich	; si débordement, fin injections riches
+    ; arrivé ici nous pouvons appliquer le prescaler tmr1InjRiche pour la suite
+    movfw   tmr1InjRiche	; ecriture du nouveau prescaler des injections PIC enrichies
+    movwf   T1CON		; sur le paramétrage du Timer1
+    ; test si tmr1InjRiche est supérieur à tmr1InjPic il faut cependant arreter les injections riches
+    btfss   enInjPic		; test si les injections normales sont actives
+    goto    finIntrTimer0	; sinon inutile de tester si tmr1InjRiche est supérieur à tmr1InjPic > fin Interruption pour continuer
+    movf    tmr1InjPic,w	; mise en W de tmr1InjPic
+    subwf   tmr1InjRiche,w	; tmr1InjRiche - tmr1InjPic
+    btfsc   STATUS,Z		; si résultat nul tmr1InjPic=tmr1InjRich
+    goto    finDureeInjRich	; fin des injections riches et inutile de remettre le prescaler à tmr1InjPic car il y est déjà par tmr1InjRich égal
+    btfss   STATUS,C		; si résultat positif (C=1) tmr1InjRiche est supérieur, fin des injections riches
+    goto    finIntrTimer0	; sinon fin Interruption pour continuer   
+   
+finDureeInjRich
+    bcf	    enInjRich		; fin des injections riches
+    btfss   enInjPic		; test si les injection normales sont activées
+    goto    arret		; sinon on arrete tout car il n'y a plus rien à traiter
+    movfw   tmr1InjPic  	; ecriture du prescaler des injections PIC normales
     movwf   T1CON		; sur le paramétrage du Timer1
     call    stopTimer0		; arrêt du Timer0
     call    stopLED		; arrêt de la LED
-finIntrDureeInjRich
-;</editor-fold>
 
+
+;</editor-fold> vérifier le bon déroulement des injections riches avec et sans injpic
 finIntrTimer0
     bcf	    INTCON,TMR0IF	; effacement du flag d'interruption du Timer0
     RESTORE_REG
@@ -484,6 +551,56 @@ finIntrTimer0
 MAIN_PROG       CODE
 
 start	
+   ;<editor-fold defaultstate="collapsed" desc="clear mem">
+; au démarrage l'état de la mémoire est incertain
+; il faut s'assurer que les variables soient à zéro
+    ;BANK0
+    BANKSEL	BANK0
+    clrf	flag
+    clrf	carto			
+    clrf	nbiPic			
+    clrf	nbTourTimer0		
+    clrf	delaiModeFroid		
+    clrf	tmpPreInjEE		
+    clrf	tmpPreInj		
+    clrf	injpic			
+    clrf	injriche		
+    clrf	tmr1InjPic		
+    clrf	tmr1InjRiche		
+    clrf	tmpinjriche		
+    clrf	tmpinjricheEE		
+    clrf	TmpsICalCyl1L
+    clrf	TmpsICalCyl1H
+    clrf	TmpsICalCyl2L
+    clrf	TmpsICalCyl2H
+    clrf	TmpsICalCyl3L
+    clrf	TmpsICalCyl3H
+    clrf	TmpsICalCyl4L
+    clrf	TmpsICalCyl4H
+    clrf	TmpsICalCyl5L
+    clrf	TmpsICalCyl5H
+    clrf	TmpsICalCyl6L
+    clrf	TmpsICalCyl6H
+    clrf	TmpsIPicCyl1L
+    clrf	TmpsIPicCyl1H
+    clrf	TmpsIPicCyl2L
+    clrf	TmpsIPicCyl2H
+    clrf	TmpsIPicCyl3L
+    clrf	TmpsIPicCyl3H
+    clrf	TmpsIPicCyl4L
+    clrf	TmpsIPicCyl4H
+    clrf	TmpsIPicCyl5L
+    clrf	TmpsIPicCyl5H
+    clrf	TmpsIPicCyl6L
+    clrf	TmpsIPicCyl6H
+    ;shared
+    clrf	status_temp		
+    clrf	w_temp			
+    clrf	flagPostICal		
+    clrf	flagIPic		
+    clrf	temp
+    ;</editor-fold> ok
+    
     
 ;<editor-fold defaultstate="collapsed" desc="security">
     BANKSEL	BANK0
@@ -495,63 +612,63 @@ start
     goto	arret
 
     movlw	h'71'
-    call readeeprom
+    call	readeeprom
     call	crypt
     xorlw	h'C4'
     btfss	STATUS,Z	
     goto	arret
 
     movlw	h'72'
-    call readeeprom
+    call	readeeprom
     call	crypt
     xorlw	h'54'
     btfss	STATUS,Z	
     goto	arret
 
     movlw	h'73'
-    call readeeprom
+    call	readeeprom
     call	crypt
     xorlw	h'85'
     btfss	STATUS,Z	
     goto	arret
 
     movlw	h'74'
-    call readeeprom
+    call	readeeprom
     call	crypt
     xorlw	h'F4'
     btfss	STATUS,Z	
     goto	arret
 
     movlw	h'7B'
-    call readeeprom
+    call	readeeprom
     call	crypt
     xorlw	h'74'
     btfss	STATUS,Z	
     goto	arret
 
     movlw	h'7C'
-    call readeeprom
+    call	readeeprom
     call	crypt
     xorlw	h'25'
     btfss	STATUS,Z	
     goto	arret
 
     movlw	h'7D'
-    call readeeprom
+    call	readeeprom
     call	crypt
     xorlw	h'54'
     btfss	STATUS,Z	
     goto	arret
 
     movlw	h'7E'
-    call readeeprom
+    call	readeeprom
     call	crypt
     xorlw	h'54'
     btfss	STATUS,Z	
     goto	arret
 
     movlw	h'7F'
-    call readeeprom
+    call	readeeprom
     call	crypt
     xorlw	h'E4'
     btfss	STATUS,Z	
@@ -564,39 +681,34 @@ crypt
     swapf	temp,0
     return
     ;</editor-fold> ok
-
+    
 debut
+
+
+
 		
 ;<editor-fold defaultstate="collapsed" desc="lecture EEPROM">
 ;<editor-fold defaultstate="collapsed" desc="injpic">
   ;prédiviseur du Timer1 pour régler le % injection PIC
+    
     movlw	ADDRinjpic	; parametrage de l'adresse EEPROM à lire
     call	readeeprom	; appel de la fonction lire EEPROM
-    movwf	temp		; enregistrement du résultat
-    btfss	temp,1		; paramétrage du prescaler
-    bcf		T1CON,T1CKPS1	; un probleme me force à gérer T1CON bit par bit
-    btfsc	temp,1		; je ne sais pas pourquoi
-    bsf		T1CON,T1CKPS1	; il doit y avoir un souci avec le 16F819
-    btfss	temp,0		; sinon les PIN RB6 et RB7 ne fonctionnent plus
-    bcf		T1CON,T1CKPS0	; (impossible d'utiliser un rlf)
-    btfsc	temp,0
-    bsf		T1CON,T1CKPS0
-    bsf	   	T1CON,TMR1ON	; démarrage du Timer1
-    movf	T1CON,w		; application de la conf Timer1 normale
-    movwf	injpic		; sauvegarde de la conf en cas d'injriche en démarrage froid
-
-    ;</editor-fold>
-
-;<editor-fold defaultstate="collapsed" desc="valpot">
-    ; valeur du potentiomètre utilisé pour le débordement du Timer2 pour la durée d'injection PIC
-    movlw	ADDRvalpot
-    call	readeeprom
-    BANKSEL	BANK1
-    movwf	PR2
-    movf	PR2,f
-    btfsc	STATUS,Z
-    incf	PR2,f
-    BANKSEL	BANK0
+    movwf	injpic		; enregistrement du résultat
+    btfsc	injpic,2	; test si bit2=1 (%IPIC=04)
+    goto	finLectInjPic	; injpic desactivé > fin de traitement injpic
+    btfss	injpic,1	; paramétrage du prescaler
+    bcf		tmr1InjPic,T1CKPS1	; translation de la valeur EEPROM sur tmr1InPic bit par bit
+    btfsc	injpic,1	; 
+    bsf		tmr1InjPic,T1CKPS1	; 
+    btfss	injpic,0	; 
+    bcf		tmr1InjPic,T1CKPS0	; 
+    btfsc	injpic,0	;
+    bsf		tmr1InjPic,T1CKPS0	;
+    bsf	   	tmr1InjPic,TMR1ON	; démarrage du Timer1
+    movf	tmr1InjPic,w		; récupération de la conf Timer1 normale
+    movwf	T1CON		; application de la conf tmr1InjPic sur Timer1
+    bsf		enInjPic	; activation des injections normales
+finLectInjPic
     ;</editor-fold>
 	
 ;<editor-fold defaultstate="collapsed" desc="postcal">
@@ -679,32 +791,52 @@ debut
     
 ;<editor-fold defaultstate="collapsed" desc="injriche">
     ;prédiviseur du Timer1 pour régler le % injection PIC à Froid
-    movf	injpic,w	; récupération de la conf Timer1 normale
-    movwf	injriche	;   
     movlw	ADDRinjriche
     call 	readeeprom
-    movwf	temp		; enregistrement du résultat
-    btfss	temp,1		; paramétrage du prescaler
-    bcf		injriche,T1CKPS1 
-    btfsc	temp,1
-    bsf		injriche,T1CKPS1
-    btfss	temp,0
-    bcf		injriche,T1CKPS0
-    btfsc	temp,0
-    bsf		injriche,T1CKPS0
-    subwf	injpic,w	; soustraction  injriche - injpic
-    bsf		enInjRich	; activation des injections enrichies
-    btfss	STATUS,C	; si résultat positif
-    bcf		enInjRich	; desactivation des injections enrichies
-    btfsc	STATUS,Z	; si résultat nul
-    bcf		enInjRich	; desactivation des injections enrichies
-    ;</editor-fold>
+    movwf	injriche		; enregistrement du résultat
+    btfsc	injriche,2		; test si bit2=1 (%IRICH=04)
+    goto	finLectInjRiche		; injriche desactivé > fin de traitement injriche
+    ; tests pour valider les injections enrichies par rapport à injpic
+    movfw	injpic			;
+    subwf	injriche,w		; soustraction injriche - injpic
+    btfsc	STATUS,C		; résultat négatif ? > on continue  
+    goto	finLectInjRiche		; sinon injriche inutile/incohérent > fin de traitement injriche
+    btfss	injriche,1		; paramétrage du prescaler tmr1InjRiche
+    bcf		tmr1InjRiche,T1CKPS1 
+    btfsc	injriche,1 
+    bsf		tmr1InjRiche,T1CKPS1
+    btfss	injriche,0
+    bcf		tmr1InjRiche,T1CKPS0
+    btfsc	injriche,0
+    bsf		tmr1InjRiche,T1CKPS0
+    bsf	   	tmr1InjRiche,TMR1ON
+    bsf		enInjRich	; Activation des injections enrichies
+finLectInjRiche
+    ;</editor-fold> OK
 
 ;<editor-fold defaultstate="collapsed" desc="dirich">
     ; durée du mode injections enrichies à Froid
     movlw	ADDRtmpinjriche
-    call 	readeeprom   
+    call 	readeeprom
+    movwf	tmpinjricheEE
     movwf	tmpinjriche
+    btfsc	STATUS,Z	; test si tmpinjriche = 00
+    bcf		enInjRich	; desactivation des injections enrichies
+    ;</editor-fold>
+    
+;<editor-fold defaultstate="collapsed" desc="valpot">
+    ; valeur du potentiomètre utilisé pour le débordement du Timer2 pour la durée d'injection PIC
+    movlw	ADDRvalpot
+    call	readeeprom
+    BANKSEL	BANK1
+    movwf	PR2		; sauvegarde de valpot dans PR2 pour le débordement du Timer2 utilisé pour durée d'injection PIC
+    movf	PR2,f		; Test de la valeur valpot (directement PR2)
+    BANKSEL	BANK0		
+    btfss	STATUS,Z	; Si valpot > 00
+    goto	$+3		; on avance à la fin ... sinon :
+    bcf		enInjPic	; desactivation des injections normales
+    bcf		enInjRich	; desactivation des injections enrichies
+    
     ;</editor-fold>
 
     ;</editor-fold> ok
@@ -797,10 +929,6 @@ debut
     btfsc   CALCYL6
     bsf	    carto,5
 finAutocarto    
-    ;initialisation à zéro variables lues avant d'être écrites (RAM aléatoire à l'allumage)	
-    clrf	flagPostICal	; flags injection calculateur
-    clrf	flagIPic	; flags injection PIC
-    clrf	nbiPic		; nombre d'injection PIC en cours à zéro
     bcf		enwritepot	; autorisation ecriture EEPROM interdite
     ;</editor-fold> ok
 
@@ -808,7 +936,7 @@ finAutocarto
  ;<editor-fold defaultstate="collapsed" desc="délaiModeFroid">
    ; délai de démarrage pour activer le démarrage à froid
     btfss	enDelaiFroid	; test si délai de démarrage à froid demandé
-    goto	demar		; sinon on démar directement
+    goto	demarChaud	; sinon on démar directement en mode Chaud
     
     call	startLED	; allumage de la LED témoin
     ; configuration du Timer0
@@ -851,6 +979,8 @@ scanDelaiFroid			; début de scan, en cas d'injection calculateur, arrêt du Mode 
 demarChaud
     call	stopTimer0	; arrêt du Timer0 en en cours pour le delai d'activation de démarrage Froid
     call	stopLED		; arrêt de la LED
+    bcf		enInjRich	; desactivation injriche
+    bcf		enDelaiFroid    ; desactivation délai froid
     goto	demar		; demarrage
     ;</editor-fold> ok
 
@@ -876,6 +1006,8 @@ preInjectionSim
     goto preInjectionSeq	; si oui on passe à la préinjection Sequentielle
 				; si non on reste sur la préinjection Simultanée
     ;démarrage des préinjections simultannées
+    movfw	tmpPreInjEE	; lecture de tmpPreInjEE
+    movwf	tmpPreInj	; inititalisation tmpPreInj
     call	startTimer0	; démarrage du Timer0
     ; démarrage des préinjections sur les cylindres cablés
     btfsc	carto,0		; si le cyl1 est cablé 
@@ -980,7 +1112,7 @@ preInjectionSeq
 ;</editor-fold> ok
     
 finPreInj    
-    ;allumage de la diode pendant 0,1s pour prévenir de la fin de préinjection
+    ; allumage de la diode pendant 0,1s pour prévenir de la fin de préinjection
     ; on réutilise le Timer0 en mode preinjection pour 0,1s de délai
     bsf		enPreInj	; mode preinjection
     movlw	Timer0.1s	; 0,1s
@@ -1005,9 +1137,9 @@ demarIRich
     BANKSEL	BANK1		;
     bsf		OPTION_REG,PS0	; prescaler changé de 128 à 256
     BANKSEL	BANK0		;
-    movfw	injriche	; ecriture du prescaler des injections PIC enrichies
+    movfw	tmr1InjRiche	; ecriture du prescaler des injections PIC enrichies
     movwf	T1CON		; sur le paramétrage du Timer1
-    ;démarrage du timer après détection de la demande de démarrage
+    ;démarrage du Timer0 après détection de la demande de démarrage
 scanDemar			; début de scan, en cas d'injection calculateur, démarrage du timer des injections enrichies 
     btfss	carto,0		; on teste si cyl1 est cablé
     goto	$+3		; sinon on saute au cyl suivant
@@ -1045,9 +1177,13 @@ demarIrichTimer
 
 demar
     
-;<editor-fold defaultstate="collapsed" desc="scan des cylindres">
+;<editor-fold defaultstate="collapsed" desc="scan des cylindres">    
 scan
-	
+    btfsc	enInjPic	; test si injection normales activée
+    goto	scanCyl1	; sioui on continue le scan
+    btfsc	enInjRich	; sinon on test si injections riches activée
+    goto	scanCyl1        ; sioui on continue le scan
+    goto	arret		; sinon on arrete tout car les deux types d'injection sont désactivés	    
 scanCyl1
     btfss	CALCYL1		; on teste si cyl1 est à l'état haut (pas d'injection calculateur)		
     goto	ICalCyl1Start	; sinon le calculateur injecte sur cyl1, on traite le démarrage de cyl1
@@ -1079,9 +1215,10 @@ scanCyl6
     btfsc	postICalCyl6	
     call	ICalCyl6Stop
     
-    goto	scan
+    goto scan
     ;</editor-fold> ok
-		
+
+    
 ;<editor-fold defaultstate="collapsed" desc="routines de gestion des cylindres">
 ;injections des temps injection calculateur et injection PIC
 ICalCyl1Start
@@ -1191,15 +1328,15 @@ ICalCyl5Stop
 
 ICalCyl6Start
     btfss	carto,5			
-    goto	scanCyl1	
+    goto	scan	
     btfsc	postICalCyl6	
-    goto	scanCyl1			
+    goto	scan			
     SAVTCAL	TmpsICalCyl6	
     bsf		postICalCyl6		
     btfss	postcalc		
     bsf		PICCYL6	
     ACQ_POT
-    goto	scanCyl1		
+    goto	scan		
 		
 ICalCyl6Stop				
     bsf		PICCYL6		
@@ -1238,6 +1375,7 @@ resetTimer2
 ;<editor-fold defaultstate="collapsed" desc="fonction start/stopTimer0">
 startTimer0
     clrf    TMR0		; remise à zéro du Timer0
+    bcf     INTCON,TMR0IF	; effacement d'un débordement en attente
     bsf	    INTCON,TMR0IE	; activation des interruptions du Timer0
     return
  
@@ -1256,11 +1394,9 @@ readpot
     movf    ADRESH,w	;sauvegarde de la valeur acquise
     btfsc   STATUS,Z	;si elle était nulle (Z=1)
     incf    ADRESH,w	;on ajoute 1 sinon 0 bloque le Timer, destination W
-    bcf	    INTCON,PEIE	;arrêt des interruptions périphériques pour changement de banque
     BANKSEL BANK1
     movwf   PR2		;sauvegarde dans PR2 pour le débordement du Timer2 utilisé pour durée d'injection PIC
     BANKSEL BANK0
-    bsf	    INTCON,PEIE ;réactivation des interruptions périphériques
     return
     ;</editor-fold> ok
     
@@ -1270,7 +1406,6 @@ writepot
     btfss   enwritepot	    ; on teste si écriture autorisée (autorisation donnée dans le code de readpot)
 			    ; une écriture désactivera les autres écritures (voir fin)
     return		    ; sinon on arrete
-    bcf	    INTCON,PEIE	    ;arrêt des interruptions périphériques pour changement de banque
     BANKSEL BANK1
     MOVFW   PR2		    ; Data Memory Value to write ;le contenu de PR2 est la valeur pot
     BANKSEL BANK2
@@ -1291,7 +1426,6 @@ writepot
     BTFSC   EECON1, WR	    ; Wait for write to complete
     GOTO    $-1
     BANKSEL BANK0
-    bsf	    INTCON,PEIE	    ; réactivation des interruptions périphériques
     bcf	    enwritepot	    ; on desactive l'écriture en eeprom sera réactivé par une acquisition potentiomète readpot
     return
     ;</editor-fold> ok
@@ -1312,15 +1446,35 @@ readeeprom
     ;</editor-fold> ok
     
     ;</editor-fold> ok
-    
+   
 arret
+    ;<editor-fold defaultstate="collapsed" desc="arret">
+    ;séquence d'arrêt total
+    ;arret de toutes les interruptions
+    clrf INTCON		; GIE, PEIE, INTE, RBIE désactivés
+    BANKSEL BANK1
+    clrf PIE1		; Interruptions périphériques désactivées
+    BANKSEL BANK0
+    ; Désactivation des périphériques
+    bcf ADCON0,ADON	
+    
+    ; arrete tout les cylindres
+    bcf PICCYL1
+    bcf PICCYL2
+    bcf PICCYL3
+    bcf PICCYL4
+    bcf PICCYL5
+    bcf PICCYL6
+    
+    ; arret du processeur
     sleep
+    ;</editor-fold> ok
 		
 ;<editor-fold defaultstate="collapsed" desc="EEPROM">
 ; initialize eeprom locations
 EE      CODE    0x2100
     DE  "EthProd "
-    DE	"V7.3    "
+    DE	"V7.5    "
     DE	"        "
     DE	"%IPIC  ", 0x02
     DE	"%IRICH ", 0x00

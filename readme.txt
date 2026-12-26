@@ -1,4 +1,15 @@
 ### CHANGELOG ###
+#changelog V7.4->v7.5
+-Si %IPIC = 04 injections PIC désactivées, utile pour faire seulement de l'injection à froid
+-Si %IRICH = 04 injections riches désactivées
+-Si valpot = 00 les injections PIC et riches sont désactivées, utile pour faire seulement de la préinjection
+-à l'arrêt on s'assure que les injections sont arrêtées
+-à la fin du délai d'injections riches, le préscaler est augmenté progressivement d'un cran à chaque palier,
+ afin de réduire progressivement la durée d'injection jusqu'à retrouver le fonctionnement normal, sans transition brutale.
+ La durée configurée correspond désormais au temps passé à chaque palier.
+ La durée totale des injections riches est donc égale à cette durée multipliée
+ par le nombre de paliers nécessaires pour atteindre le préscaler normal.
+	
 #changelog V7.3->V7.4
 -Un bug empêchait la bonne gestion du cylindre 2
 -Si l'acquisition du potentiomètre est forcée, elle est sauvée en EEPROM au démarrage
@@ -76,12 +87,12 @@ performances du kit seront médiocres
 
 Paramètres EEPROM
 
--%IPIC: injection supplémentaire maximum
-	00=100%	01=50%	02=25%	03=12,5% (soit  1/2^0	1/2^1	1/2^2	1/2^3)
--%IRICH : injection supplémentaire maximum en mode démarrage à froid pendant durée d'injections plus riches
-	00=100%	01=50%	02=25%	03=12,5% (soit	1/2^0	1/2^1	1/2^2	1/2^3)
+-%IPIC: injection supplémentaire maximum (prescaler)
+	00=100%	01=50%	02=25%	03=12,5% 04=0% (soit respectivement	1/2^0	1/2^1	1/2^2	1/2^3	aucun)
+-%IRICH : injection supplémentaire maximum de départ en mode démarrage à froid pendant durée d'injections plus riches
+	00=100%	01=50%	02=25%	03=12,5% 04=0% (soit respectivement	1/2^0	1/2^1	1/2^2	1/2^3	aucun)
 	si cette valeur est supérieur ou égale à %IPIC (c'est à dire % inférieur ou égal), les injections enrichies sont désactivées
--DIRICH : durée des injections riches en seconde (en hexa)
+-DIRICH : durée d'un prescaler d'injections riches en seconde (en hexa) avant de passer au prescaler supérieur pour diminuer les injections
 	une valeur à 00 vaut pas d'injections riches
 -DFROID : délai pour l'activation du démarrage à froid en seconde (en hexa)
 	à la fin de ce délai le démarrage à froid est activé
@@ -121,3 +132,11 @@ Paramètres EEPROM
 -VALPOT : valeur sauvegardée (si ACQPOT=01) ou forcée (si ACQPOT=00) du potentiomètre
 
 Développé avec MPLAB X IDE 3.35
+
+## License
+
+This project is licensed under the GNU General Public License v3.0 only.
+
+All versions of this project, including prior releases and historical
+source code, are distributed under the terms of the GNU GPL v3.0,
+unless otherwise explicitly stated.
